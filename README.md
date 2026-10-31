@@ -78,6 +78,19 @@ This independent fork ports [PhotoCraft by the ArtCraft team](https://github.com
 
 <br>
 
+<!-- airos-ci:latest-builds:start -->
+## Latest builds
+
+Built automatically by air/OS CI from commit `730e69f` on 2026-10-31 ([all files](https://github.com/airos-works/photocraft/releases/tag/latest)).
+
+| Architecture | Package |
+|---|---|
+| arm64 | [photocraft-0.17.0.airos1-3-arm64.hpkg](https://github.com/airos-works/photocraft/releases/download/latest/photocraft-0.17.0.airos1-3-arm64.hpkg) |
+| x86_64 | [photocraft-0.17.0.airos1-3-x86_64.hpkg](https://github.com/airos-works/photocraft/releases/download/latest/photocraft-0.17.0.airos1-3-x86_64.hpkg) |
+
+Install with `pkgman install <file>`, or copy the file into `/boot/system/packages`. Haiku SDK: x86_64 hrev60207-2163-g761d19d6d1, arm64 hrev60207-2161-g9ce0b7382e.
+<!-- airos-ci:latest-builds:end -->
+
 ## Features
 
 Every screenshot here is the real app at work on public-domain art, rendered offscreen through its control channel.
