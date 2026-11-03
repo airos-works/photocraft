@@ -5454,9 +5454,10 @@ dependencies = [
 
 [[package]]
 name = "photocraft-haiku"
-version = "0.17.0"
+version = "0.20.1"
 dependencies = [
  "ash",
+ "blake3",
  "cc",
  "chrono",
  "craft-print",
@@ -5475,9 +5476,13 @@ dependencies = [
  "photocraft-raster",
  "photocraft-text",
  "photocraft-ui-egui",
+ "plist",
  "pollster 1.0.1",
  "rayon",
+ "roxmltree 0.21.1",
+ "rustix 1.1.5",
  "serde_json",
+ "tempfile",
  "wgpu",
 ]
 

@@ -11,6 +11,11 @@ mod control_server;
 mod crash_guard;
 mod damage;
 mod displays;
+// Smart Object › Edit Contents in another application (an SVG editor such as Inkscape, chosen
+// with Other application): the desktop app's session, which launches it and watches its saves.
+#[cfg(target_os = "haiku")]
+#[path = "../../photocraft/src/external_svg.rs"]
+mod external_svg;
 #[cfg(target_os = "haiku")]
 mod gpu;
 #[cfg(target_os = "haiku")]
@@ -96,6 +101,11 @@ fn native_main() -> Result<(), String> {
     } else {
         None
     };
+    // Bound before the window opens, as the desktop app does: a port in use ends the launch.
+    let control = match control {
+        Some(port) => Some(std::net::TcpListener::bind(("127.0.0.1", port)).map_err(|e| format!("control server failed to bind 127.0.0.1:{port}: {e}"))?),
+        None => None,
+    };
     let token = if control.is_some() {
         let path = token_file.as_deref().ok_or("--control requires --control-token-file FILE")?;
         Some(photocraft_automation::security::server_token(None, Some(path)).map_err(|e| e.to_string())?)
@@ -148,8 +158,8 @@ fn native_main() -> Result<(), String> {
                 app.custom_titlebar = false;
                 app.integrated_titlebar = false;
                 app.background_jobs = true;
-                if let (Some(port), Some(token)) = (control, token) {
-                    app = app.with_control(control_server::start(port, token, ctx.clone()));
+                if let (Some(listener), Some(token)) = (control, token) {
+                    app = app.with_control(control_server::start(listener, token, ctx.clone()));
                 }
                 for path in files {
                     if let Err(e) = app.open_path(&path) {
@@ -163,7 +173,11 @@ fn native_main() -> Result<(), String> {
             });
             if let Err(e) = &result {
                 log::error!(target: "photocraft_haiku", "{e}");
-                host::alert("PhotoCraft", e);
+                // As upstream's start-up failure dialog does (#7643): name the log to attach.
+                match logger.and_then(logging::AppLogger::path) {
+                    Some(log) => host::alert("PhotoCraft", &format!("{e}\n\nThe log is in {}.", log.display())),
+                    None => host::alert("PhotoCraft", e),
+                }
             }
             host::quit();
             result

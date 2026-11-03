@@ -138,7 +138,7 @@ pub(crate) fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
 fn package_updates_window(app: &mut PhotocraftApp, ctx: &egui::Context) {
     let mut open = true;
     egui::Window::new(tl!("PhotoCraft Updates"))
-        .id(egui::Id::new("photocraft_updates"))
+        .id(egui::Id::unique("photocraft_updates"))
         .open(&mut open)
         .collapsible(false)
         .resizable(false)

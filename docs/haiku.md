@@ -1,6 +1,6 @@
 # PhotoCraft on air/OS
 
-This independent fork of PhotoCraft 0.17.0 (upstream `69b8fd9c14b2`) runs the full
+This independent fork of PhotoCraft 0.20.1 (upstream `d93e65d00186`) runs the full
 Rust editor on air/OS / Haiku x86_64. It retains the document engine, layers,
 brushes, masks, adjustments, codecs, colour management, 8/16/32-bit documents,
 recovery, preferences and authenticated automation. The native Be API host,
@@ -81,7 +81,7 @@ Chinese, Korean, Arabic, Hebrew, Thai, Devanagari, Georgian and symbol faces,
 for the interface and the text tool; `crates/text/build.rs`): `build.sh` takes
 it from `../craft-fonts` beside this checkout, or from `CRAFT_FONTS_DIR`, and
 fails without it; `CRAFT_FONTS_DIR=` (empty) builds without. Check out the
-commit upstream's workflows pin (`craft-fonts-ref`, `b076417b5880` for 0.17.0).
+commit upstream's workflows pin (`craft-fonts-ref`, `b076417b5880` for 0.17.0 and 0.20.1).
 The fonts add about 35 MB to the executable; `package.sh` ships their OFL
 licences under `licenses/craft-fonts/`. Panic
 unwinding stays enabled. `tools/haiku/env.sh` supplies the workspace defaults for
@@ -89,8 +89,8 @@ unwinding stays enabled. `tools/haiku/env.sh` supplies the workspace defaults fo
 these can be overridden. The packaging script also accepts `HAIKU_HOST_TOOLS`
 for Haiku's Linux-hosted resource compiler and package tools.
 
-Output: `artifacts/haiku/photocraft-0.17.0~airos1-1-x86_64.hpkg`. Install on the
-target with `pkgman install /path/to/photocraft-0.17.0~airos1-1-x86_64.hpkg`.
+Output: `artifacts/haiku/photocraft-0.20.1~airos1-1-x86_64.hpkg`. Install on the
+target with `pkgman install /path/to/photocraft-0.20.1~airos1-1-x86_64.hpkg`.
 PhotoCraft appears in Deskbar's Applications menu and at
 `/boot/system/apps/PhotoCraft`. Its native icon and executable MIME attributes
 are embedded in the package. Existing preferred applications are preserved.
@@ -453,6 +453,44 @@ records its baseline on a different machine class (Apple M4 Pro). These host
 checks are separate from the real AMD/NVIDIA measurements above. Details are in
 the fork's
 [release validation record](https://github.com/jmgasper/photocraft/blob/main/docs/haiku-validation.json).
+
+## Upstream 0.20.1 merge (2026-11-04)
+
+Upstream `d93e65d00186` (PhotoCraft 0.20.1, about 1,630 commits after 0.17.0) was merged (not
+rebased) into `main`. Upstream still locks wgpu 30.0.1, cap-primitives 4.0.3 and the same egui
+fork, so the vendored crates are unchanged, and its workflows still pin craft-fonts
+`b076417b5880`. The air/OS side:
+
+- The update window is now craft-update's `CheckResultDialog`; on air/OS Check for Updates
+  (automation only: the menus and the command search leave it out) still opens a window that
+  says SoftwareUpdater updates the package.
+- The shared `control_server.rs` takes a listener bound before the window opens, as the
+  desktop app now does: a `--control` port that is in use ends the launch with an error.
+- Saves go through upstream's `encode_with`: a PSD/PSB is written straight into the temporary
+  file instead of being held in memory whole (#6607).
+- **SVG clipboard** (`clipboard_get_svg`): Paste As can import the SVG another application
+  copied, from `image/svg+xml` clipboard data or SVG markup copied as text.
+- **Edit Contents in another application** (`open_external_svg`): an SVG, AI, PDF or EPS Smart
+  Object can be edited in an external program; the host uses the desktop app's
+  `external_svg.rs` (by path), which writes a working copy to a temporary folder, starts the
+  program on it and brings each save back as an undo step. No VectorCraft or Illustrator exists
+  for air/OS, so choose the editor (such as Inkscape) with Other application; VectorCraft is
+  looked for only in upstream's Unix places and is reported as not found. AI/PDF/EPS sources need
+  VectorCraft's CLI for their previews, so only SVG works here. PhotoCraft's internal editor
+  stays available.
+- Not hooked up: upstream's start-up failure dialog (`startup_report`; the host already shows an
+  alert when the interface can't start), glibc malloc tuning (Linux only), and the new
+  `alert` sound (unset, as on every platform, so it falls back to the Beep sound).
+- New menu items reach the native `BMenuBar` by themselves: it is built from upstream's menu
+  model (`photocraft_ui_egui::native_menu`), which upstream did not change.
+
+Checked on the X399 (NVK, changed-tile readback) with the x86_64 build: it starts on Vulkan,
+draws the editor and opens a PNG given on the command line; the native menu bar has upstream's
+new Type › OpenType › Numerals submenu, Help ends with About and has no Check for Updates; over
+automation a new document with a layer was saved as PSD (the streamed write) and `.pcraft` and
+the PSD reopened; a second `--control` launch on the port in use ended with the bind error; both
+runs quit through `hey PhotoCraft quit` with nothing in the syslog. External SVG editing and the
+SVG clipboard were not tried on the machine.
 
 ## Upstream 0.17.0 merge (2026-10-29)
 
