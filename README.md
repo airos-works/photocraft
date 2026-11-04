@@ -81,7 +81,7 @@ This independent fork ports [PhotoCraft by the ArtCraft team](https://github.com
 <!-- airos-ci:latest-builds:start -->
 ## Latest builds
 
-Built automatically by air/OS CI from commit `af28545` on 2026-11-03 ([all files](https://github.com/airos-works/photocraft/releases/tag/latest)).
+Built automatically by air/OS CI from commit `2c6fc60` on 2026-11-04 ([all files](https://github.com/airos-works/photocraft/releases/tag/latest)).
 
 | Architecture | Package |
 |---|---|
