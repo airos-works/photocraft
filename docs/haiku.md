@@ -43,6 +43,12 @@ PhotoCraft's 3.17 → 1.01 s, a hover's request-to-frame latency 21.7 → 15.6 m
 frame copies nothing back. Per-frame present costs are logged with
 `RUST_LOG=warn,photocraft_haiku=debug,present=debug`.
 
+Showing the last frame again (after the window's direct connection changed) submits nothing:
+an empty `queue.submit` still waits on wgpu's semaphore for the submission before it, and
+the air/OS RADV before mesa-amdgpu `1a02b91f` lost the device on such a wait (it has no sync
+files). In direct mode a frame within one device pixel of the window's size is copied (at
+175 % app_server's rounding of the window and the frame's can differ by one pixel).
+
 `PHOTOCRAFT_RENDERER=auto|cpu|vulkan` selects the host renderer. Auto is the default
 and falls back to software if a hardware adapter cannot initialize. Saved CPU
 compatibility preferences select software at the next launch. Vulkan mode
@@ -64,6 +70,62 @@ The installed `photocraft-nvidia` command in
 it forwards file arguments. No system-wide Vulkan configuration was changed.
 Its library SHA-256 is
 `00aeaee9cb7c9f8aaf481433fce4fefb96f4e6ad7425f010aed9a7a95855b09d`.
+
+### What runs on the GPU, and performance (2026-11-07)
+
+The host hands the editor the device the desktop app would make
+(`gpu_canvas::wgpu_setup`: egui's limits with the adapter's own texture and buffer sizes, so a
+document of any size stays on the GPU compositor, and timestamp queries where the adapter has
+them, so `ui.inspect` reports GPU time). On it run, as in the desktop app: the document canvas and
+compositing (`photocraft-gpu`, 16-bit float canvas, layer effects), the window, and Camera Raw's
+preview develop when every stage is per pixel (`camera_raw_gpu.rs`; checked on NVK:
+`developBackend` "gpu", 11–14 ms for the 858×572 proxy of a 24 MP raw). Everything else is
+processor work on every platform upstream: brushes, filters, raw decoding and demosaicing,
+Camera Raw's spatial stages (Highlights, Shadows, Texture, Clarity, Dehaze, sharpening, noise
+reduction: about 330 ms on that proxy) and its
+full-size develop when it is applied.
+
+Changes for air/OS:
+
+- **Memory budgets.** sysinfo has no air/OS backend, so the editor saw 0 bytes of RAM and fell
+  back to its fixed allowances: any operation that needs a whole buffer was capped at 1 GiB. A
+  24 MP raw could not be developed from the Camera Raw dialog ("not enough working memory for
+  this operation"), and opening a large file asked for approval above 2 GiB. The host now
+  installs the kernel's figures (`get_system_info` and the team's areas, `pc_host_memory`) through
+  `photocraft_raster::memory::system::set_host_provider`; `ui.inspect`'s `memory` shows them.
+- **Worker threads.** The worker pool (rayon) has at most 6 threads (`PHOTOCRAFT_THREADS=N`
+  overrides it); upstream uses one per processor. More threads cost on air/OS: on the X399 (16
+  cores, 32 threads) 16 or 32 workers made everything slower (Gaussian Blur 0.9 → 1.6 / 3.9 s,
+  Camera Raw's apply 6.3 → 7.1 / 17 s, a 600 px stroke across the image 0.49 → 0.67 / 4.9 s), and
+  6 workers paint a stroke in about two thirds of the time 8 do, with the filters within noise.
+- **Idle.** An open window with a 24 MP document costs nothing while nothing changes: 0.6 ms of
+  processor time in 25 s (no repaint loop; an unchanged frame is neither drawn nor read back).
+
+Measured on the X399 (GTX 1070, NVK, 1400×900 window at 200 %) with
+`tools/haiku/bench.py` over the control channel (on the target, against a `--control` instance
+with a write root holding the raw as `raw.arw`): each number is a command plus
+the next frame, median of the runs (24 MP 8-bit document with three layers; the raw is a 24 MP
+Sony ARW):
+
+| Path | 0.20.1~airos1-1 | 0.20.1~airos1-2 |
+|---|---:|---:|
+| Open the raw (decode, demosaic, develop, first composite) | 2.0–2.8 s | 2.3–2.6 s |
+| Camera Raw preview update (GPU develop) | 123 ms | 131 ms |
+| Camera Raw: apply to the 24 MP image | fails (memory) | 6.5 s |
+| Paint stroke (120–230 px brush) | 270 ms | 188 ms |
+| Paint stroke across the image (600 px brush) | 490 ms | 470 ms |
+| Layer opacity change (GPU composite) | 81 ms | 66 ms |
+| Gaussian Blur 25 px / Unsharp Mask / Add Noise | 0.9 / 1.85 / 2.8 s | 1.0 / 1.84 / 2.9 s |
+
+For comparison, `PHOTOCRAFT_RENDERER=cpu` (the fallback) takes 577 ms for the opacity change and
+262 ms for the small stroke.
+
+On the X399 the NVK channel sometimes stops with an MMU fault (`nvrm: channel … did not finish
+within 10000 ms … error notifier 0x1f`) during a run of 24 MP composites: in about one bench run
+in three, with both builds, and never with `NVK_NVRM_DEBUG=1` set (seven runs), which suggests a
+race in the driver's nvrm path rather than in what PhotoCraft submits. The editor then switches
+to the CPU renderer as designed (`GPU device was lost; using the CPU renderer.`) and keeps the
+documents.
 
 ## Build and package
 
@@ -89,8 +151,8 @@ unwinding stays enabled. `tools/haiku/env.sh` supplies the workspace defaults fo
 these can be overridden. The packaging script also accepts `HAIKU_HOST_TOOLS`
 for Haiku's Linux-hosted resource compiler and package tools.
 
-Output: `artifacts/haiku/photocraft-0.20.1~airos1-1-x86_64.hpkg`. Install on the
-target with `pkgman install /path/to/photocraft-0.20.1~airos1-1-x86_64.hpkg`.
+Output: `artifacts/haiku/photocraft-0.20.1~airos1-2-x86_64.hpkg`. Install on the
+target with `pkgman install /path/to/photocraft-0.20.1~airos1-2-x86_64.hpkg`.
 PhotoCraft appears in Deskbar's Applications menu and at
 `/boot/system/apps/PhotoCraft`. Its native icon and executable MIME attributes
 are embedded in the package. Existing preferred applications are preserved.
