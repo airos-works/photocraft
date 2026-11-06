@@ -112,6 +112,7 @@ unsafe extern "C" {
     fn pc_host_cursor(x: *mut f32, y: *mut f32) -> i32;
     fn pc_host_beep();
     fn pc_host_displays() -> *mut c_char;
+    fn pc_host_memory(total: *mut u64, available: *mut u64, resident: *mut u64) -> i32;
 }
 
 /// Text for C: interior NULs (never in what we pass) are dropped rather than failing.
@@ -563,4 +564,12 @@ pub fn beep() {
 pub fn displays() -> String {
     // SAFETY: no arguments; the host returns a strdup'd string.
     take_string(unsafe { pc_host_displays() })
+}
+
+/// The kernel's memory figures for the editor's memory budgets (`photocraft_raster::memory`).
+pub fn memory() -> Option<photocraft_raster::memory::system::HostMemory> {
+    let (mut total, mut available, mut process_resident) = (0, 0, 0);
+    // SAFETY: three valid out-pointers to locals.
+    let ok = unsafe { pc_host_memory(&mut total, &mut available, &mut process_resident) } != 0;
+    ok.then_some(photocraft_raster::memory::system::HostMemory { total, available, process_resident })
 }

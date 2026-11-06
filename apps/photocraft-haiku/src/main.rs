@@ -58,6 +58,8 @@ fn native_main() -> Result<(), String> {
     host::export_locale();
     let logger = logging::install();
     crash_guard::install_hook();
+    // The editor's memory budgets: the kernel's figures (sysinfo has none on air/OS).
+    photocraft_raster::memory::system::set_host_provider(host::memory);
     let mut files = Vec::new();
     let mut control = None;
     let mut token_file = None;

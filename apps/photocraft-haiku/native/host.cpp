@@ -2629,4 +2629,26 @@ pc_host_displays()
 }
 
 
+// The kernel's memory figures for the editor's memory budgets (photocraft-raster has no air/OS
+// provider; sysinfo reports zeros here): installed RAM, RAM free now (what sysinfo -mem calls
+// free: pages not in use) and the RAM this team's areas hold.
+int
+pc_host_memory(uint64_t* total, uint64_t* available, uint64_t* resident)
+{
+	system_info info;
+	if (get_system_info(&info) != B_OK || info.max_pages == 0)
+		return 0;
+	*total = (uint64_t)info.max_pages * B_PAGE_SIZE;
+	uint64_t used = info.used_pages < info.max_pages ? info.used_pages : info.max_pages;
+	*available = (uint64_t)(info.max_pages - used) * B_PAGE_SIZE;
+	uint64_t held = 0;
+	ssize_t cookie = 0;
+	area_info area;
+	while (get_next_area_info(B_CURRENT_TEAM, &cookie, &area) == B_OK)
+		held += area.ram_size;
+	*resident = held;
+	return 1;
+}
+
+
 }

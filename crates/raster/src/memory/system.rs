@@ -7,7 +7,8 @@
 //!   ancestor); a cgroup that exists but cannot be read fails closed.
 //! - Windows: `GlobalMemoryStatusEx` available physical memory and commit headroom.
 //! - macOS: the reclaimable pool from the VM counters (free, file-backed, purgeable).
-//! - Elsewhere (including the web): unknown.
+//! - Elsewhere: what the host application supplies ([`set_host_provider`]; air/OS's native host
+//!   reads the kernel's page counts), else unknown (always on the web).
 //!
 //! Swap is reported separately and never counted as available RAM.
 
@@ -30,6 +31,39 @@ pub struct SystemMemory {
 impl SystemMemory {
     /// Unknown memory measurement.
     pub const UNKNOWN: Self = Self { available_ram: None, swap_free: None, commit_headroom: None, constraint_unreadable: false };
+}
+
+/// A measurement the host application takes for a platform this crate has no provider for
+/// (air/OS's native host asks the kernel: `get_system_info` and its team's areas).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct HostMemory {
+    /// Installed RAM in bytes.
+    pub total: u64,
+    /// RAM in bytes that is free or can be reclaimed at once (no swap).
+    pub available: u64,
+    /// RAM in bytes this process holds.
+    pub process_resident: u64,
+}
+
+/// The host's measurement function, see [`set_host_provider`].
+pub type HostProvider = fn() -> Option<HostMemory>;
+
+static HOST: std::sync::OnceLock<HostProvider> = std::sync::OnceLock::new();
+
+/// Installs the host's memory measurement, used where this crate has no platform provider of its
+/// own (Linux, Windows and macOS keep theirs). Without one, total and available memory are unknown
+/// there, which caps every whole-buffer operation at the 1 GiB transient allowance (a 24 MP Camera
+/// Raw develop already needs more). The first call wins.
+pub fn set_host_provider(provider: HostProvider) {
+    let _ = HOST.set(provider);
+}
+
+/// The host's measurement, when this platform takes one and it succeeded.
+pub fn host() -> Option<HostMemory> {
+    if cfg!(any(target_os = "linux", windows, target_os = "macos")) {
+        return None;
+    }
+    HOST.get().and_then(|f| f())
 }
 
 /// Measures [`SystemMemory`] from the platform provider.
@@ -766,10 +800,14 @@ mod fallback_mem {
 
     /// Fallback provider for platforms without a validated memory-availability provider.
     ///
-    /// Available memory is reported as unknown (`None`), which applies the conservative native
+    /// The host's measurement ([`super::set_host_provider`]) where it installed one. Otherwise
+    /// available memory is reported as unknown (`None`), which applies the conservative native
     /// fallback budget (2 GiB, approval above it) without inventing a measurement.
     pub(super) fn snapshot() -> SystemMemory {
-        SystemMemory::UNKNOWN
+        match super::host() {
+            Some(h) if h.total > 0 => SystemMemory { available_ram: Some(h.available), ..SystemMemory::UNKNOWN },
+            _ => SystemMemory::UNKNOWN,
+        }
     }
 }
 

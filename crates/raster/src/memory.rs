@@ -79,6 +79,10 @@ pub fn configuration_generation() -> u64 {
 pub fn measure() -> Snapshot {
     use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
     static SYSTEM: OnceLock<Mutex<Option<System>>> = OnceLock::new();
+    // A platform sysinfo doesn't know (air/OS) reports zeros; its host measures instead.
+    if let Some(h) = system::host().filter(|h| h.total > 0) {
+        return Snapshot { total_bytes: h.total, available_bytes: h.available, process_resident_bytes: h.process_resident, process_virtual_bytes: 0 };
+    }
     let mut guard = SYSTEM.get_or_init(|| Mutex::new(System::new().ok())).lock().unwrap_or_else(PoisonError::into_inner);
     // No provider: an unknown total keeps the configured ceiling (see [`budgets`]).
     let Some(s) = guard.as_mut() else { return Snapshot::default() };
