@@ -114,7 +114,7 @@ with a write root holding the raw as `raw.arw`): each number is a command plus
 the next frame, median of the runs (24 MP 8-bit document with three layers; the raw is a 24 MP
 Sony ARW):
 
-| Path | 0.20.1~airos1-1 | 0.20.1~airos1-2 |
+| Path | 0.20.1~airos1-1 | 0.20.1~airos1-2 and later |
 |---|---:|---:|
 | Open the raw (decode, demosaic, develop, first composite) | 2.0–2.8 s | 2.3–2.6 s |
 | Camera Raw preview update (GPU develop) | 123 ms | 131 ms |
@@ -158,8 +158,8 @@ unwinding stays enabled. `tools/haiku/env.sh` supplies the workspace defaults fo
 these can be overridden. The packaging script also accepts `HAIKU_HOST_TOOLS`
 for Haiku's Linux-hosted resource compiler and package tools.
 
-Output: `artifacts/haiku/photocraft-0.20.1~airos1-2-x86_64.hpkg`. Install on the
-target with `pkgman install /path/to/photocraft-0.20.1~airos1-2-x86_64.hpkg`.
+Output: `artifacts/haiku/photocraft-0.20.1~airos1-3-x86_64.hpkg`. Install on the
+target with `pkgman install /path/to/photocraft-0.20.1~airos1-3-x86_64.hpkg`.
 PhotoCraft appears in Deskbar's Applications menu and at
 `/boot/system/apps/PhotoCraft`. Its native icon and executable MIME attributes
 are embedded in the package. Existing preferred applications are preserved.
