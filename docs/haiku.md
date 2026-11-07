@@ -162,7 +162,10 @@ Output: `artifacts/haiku/photocraft-0.20.1~airos1-3-x86_64.hpkg`. Install on the
 target with `pkgman install /path/to/photocraft-0.20.1~airos1-3-x86_64.hpkg`.
 PhotoCraft appears in Deskbar's Applications menu and at
 `/boot/system/apps/PhotoCraft`. Its native icon and executable MIME attributes
-are embedded in the package. Existing preferred applications are preserved.
+are embedded in the package. Existing preferred applications are preserved, and
+PhotoCraft becomes the preferred application only of its own documents and
+Photoshop files: PNG and JPEG stay with ShowImage (PhotoCraft is in their Open
+With menu).
 
 The vendor patches enable Haiku's existing Vulkan backend in wgpu 30.0.1 and
 adapt cap-primitives 4.0.3 to Haiku's filesystem metadata and flags. See

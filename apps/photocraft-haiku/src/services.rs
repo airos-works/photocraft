@@ -26,8 +26,12 @@ pub fn prefs_file() -> Option<PathBuf> {
 fn recovery_dir() -> Option<PathBuf> {
     if std::env::var_os("PHOTOCRAFT_NO_RECOVERY").is_some() { None } else { config_dir().map(|p| p.join("Recovery")) }
 }
+/// Makes PhotoCraft the preferred application of its own documents and Photoshop files when they
+/// have none. PNG and JPEG are only listed in its supported types (Tracker's Open With): the system
+/// has no preferred application for them, so claiming them would make every double-clicked photo
+/// open in the editor instead of ShowImage.
 pub fn claim_document_types() {
-    host::claim_types(SIGNATURE, &["image/vnd.adobe.photoshop", "image/png", "image/jpeg", "application/x-photocraft"]);
+    host::claim_types(SIGNATURE, &["image/vnd.adobe.photoshop", "application/x-photocraft"]);
 }
 pub fn clipboard_text() -> Option<String> {
     host::clipboard_get("text/plain").map(|v| String::from_utf8_lossy(&v).trim_end_matches('\0').to_string())
