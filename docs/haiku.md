@@ -98,6 +98,13 @@ Changes for air/OS:
   cores, 32 threads) 16 or 32 workers made everything slower (Gaussian Blur 0.9 → 1.6 / 3.9 s,
   Camera Raw's apply 6.3 → 7.1 / 17 s, a 600 px stroke across the image 0.49 → 0.67 / 4.9 s), and
   6 workers paint a stroke in about two thirds of the time 8 do, with the filters within noise.
+- **Frames are paced to the screen.** A window's bitmap has no vertical sync here, so whatever
+  asks for the next frame as soon as the last one is out (an animation, a progress spinner, a
+  drag) could be drawn several times per refresh. The main window now draws at most once per
+  refresh of the main screen (its mode's rate, 60 Hz when the mode doesn't say); input that
+  arrives in between waits for that frame. `PHOTOCRAFT_MAX_FPS=N` sets another rate, 0 none.
+  (The editor itself asks for few frames: a selection's marching ants cost about 3 % of a
+  processor.)
 - **Idle.** An open window with a 24 MP document costs nothing while nothing changes: 0.6 ms of
   processor time in 25 s (no repaint loop; an unchanged frame is neither drawn nor read back).
 

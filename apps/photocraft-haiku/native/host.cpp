@@ -2629,6 +2629,22 @@ pc_host_displays()
 }
 
 
+// The main screen's refresh rate in Hz (pixel clock over the frame's total pixels), or 0 when
+// the mode doesn't say: the interface paces its frames to it.
+float
+pc_host_refresh_rate()
+{
+	BScreen screen(B_MAIN_SCREEN_ID);
+	display_mode mode;
+	if (!screen.IsValid() || screen.GetMode(&mode) != B_OK)
+		return 0;
+	double total = (double)mode.timing.h_total * mode.timing.v_total;
+	if (total <= 0 || mode.timing.pixel_clock == 0)
+		return 0;
+	return (float)(mode.timing.pixel_clock * 1000.0 / total);
+}
+
+
 // The kernel's memory figures for the editor's memory budgets (photocraft-raster has no air/OS
 // provider; sysinfo reports zeros here): installed RAM, RAM free now (what sysinfo -mem calls
 // free: pages not in use) and the RAM this team's areas hold.

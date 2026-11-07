@@ -44,6 +44,24 @@ pub struct Shell {
     drop_at: Rc<Cell<Option<(f32, f32)>>>,
     /// The last mouse event was a pen's.
     pen: bool,
+    /// When the main window's last frame started, and the shortest time between two
+    /// ([`frame_interval`]).
+    last_root: Instant,
+    min_interval: Duration,
+}
+
+/// The shortest time between two frames of the main window: one refresh of the main screen
+/// (its mode's rate, 60 Hz when it doesn't say). `PHOTOCRAFT_MAX_FPS` sets another rate, 0 none.
+/// A window's bitmap has no vertical sync here, so an animation (marching ants, a progress
+/// spinner, a brush cursor following the pointer) that asks for the next frame as soon as the last
+/// one is out was drawn as often as the processor allowed, several times per refresh.
+fn frame_interval(env: Option<&str>, refresh_hz: f32) -> Duration {
+    let fps = match env.and_then(|v| v.trim().parse::<f64>().ok()).filter(|f| f.is_finite() && *f >= 0.0) {
+        Some(f) => f,
+        None if (24.0..=500.0).contains(&refresh_hz) => f64::from(refresh_hz),
+        None => 60.0,
+    };
+    if fps < 1.0 { Duration::ZERO } else { Duration::from_secs_f64(1.0 / fps.min(1000.0)) }
 }
 
 impl Shell {
@@ -135,6 +153,12 @@ impl Shell {
             dev_shared,
             drop_at,
             pen: false,
+            last_root: Instant::now(),
+            min_interval: {
+                let interval = frame_interval(std::env::var("PHOTOCRAFT_MAX_FPS").ok().as_deref(), host::refresh_rate());
+                log::info!(target: LOG, "frames at most every {:.2} ms (screen {:.1} Hz)", interval.as_secs_f64() * 1e3, host::refresh_rate());
+                interval
+            },
         })
     }
 
@@ -148,6 +172,12 @@ impl Shell {
             }
             for viewport in self.viewports.take_due() {
                 if viewport == ViewportId::ROOT {
+                    let since = self.last_root.elapsed();
+                    if since < self.min_interval {
+                        self.viewports.request(ViewportId::ROOT, self.min_interval - since);
+                        continue;
+                    }
+                    self.last_root = Instant::now();
                     self.frame();
                 } else if self.viewports.run_deferred(viewport).close_root {
                     self.quit = true;
@@ -331,4 +361,21 @@ fn window_input<'a>(ev: &RawEvent, text: &'a str) -> Option<WindowInput<'a>> {
         kind::RESIZED | kind::MOVED | kind::MINIMIZED => WindowInput::Changed,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::frame_interval;
+    use std::time::Duration;
+
+    #[test]
+    fn frames_follow_the_screen_or_the_variable() {
+        let ms = |d: Duration| (d.as_secs_f64() * 1e3 * 100.0).round() / 100.0;
+        assert_eq!(ms(frame_interval(None, 60.0)), 16.67);
+        assert_eq!(ms(frame_interval(None, 144.0)), 6.94);
+        assert_eq!(ms(frame_interval(None, 0.0)), 16.67, "a mode without timing is taken as 60 Hz");
+        assert_eq!(ms(frame_interval(Some("30"), 144.0)), 33.33);
+        assert_eq!(frame_interval(Some("0"), 60.0), Duration::ZERO);
+        assert_eq!(ms(frame_interval(Some("fast"), 120.0)), 8.33);
+    }
 }

@@ -112,6 +112,7 @@ unsafe extern "C" {
     fn pc_host_cursor(x: *mut f32, y: *mut f32) -> i32;
     fn pc_host_beep();
     fn pc_host_displays() -> *mut c_char;
+    fn pc_host_refresh_rate() -> f32;
     fn pc_host_memory(total: *mut u64, available: *mut u64, resident: *mut u64) -> i32;
 }
 
@@ -564,6 +565,12 @@ pub fn beep() {
 pub fn displays() -> String {
     // SAFETY: no arguments; the host returns a strdup'd string.
     take_string(unsafe { pc_host_displays() })
+}
+
+/// The main screen's refresh rate in Hz, or 0 when its mode doesn't say.
+pub fn refresh_rate() -> f32 {
+    // SAFETY: no arguments.
+    unsafe { pc_host_refresh_rate() }
 }
 
 /// The kernel's memory figures for the editor's memory budgets (`photocraft_raster::memory`).
