@@ -10,6 +10,7 @@ mod control_server;
 #[path = "../../photocraft/src/crash_guard.rs"]
 mod crash_guard;
 mod damage;
+mod texture_fit;
 mod displays;
 // Smart Object › Edit Contents in another application (an SVG editor such as Inkscape, chosen
 // with Other application): the desktop app's session, which launches it and watches its saves.

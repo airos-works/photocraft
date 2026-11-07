@@ -1,5 +1,5 @@
 name photocraft
-version 0.20.1~airos1-5
+version 0.20.1~airos1-6
 architecture x86_64
 summary "Layered photo and image editor"
 description "PhotoCraft for air/OS: the Rust image editor with native windows, file panels and clipboard; Vulkan rendering on supported hardware and a software fallback."

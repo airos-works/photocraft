@@ -57,6 +57,25 @@ adapters. At runtime, GPU loss or an uncaptured error switches both the document
 canvas and the window renderer to CPU, preserving the open documents.
 PhotoCraft's normal per-operation CPU fallbacks remain available.
 
+Small GPUs (since `0.20.1~airos1-6`): the device is created as on the desktop
+(`gpu_canvas::device_descriptor`: WebGPU's limits lowered to the adapter's where it has less, the
+adapter's own texture and buffer sizes, timestamp queries only when the adapter has them), so a GPU
+with 4096 px textures and 4 colour attachments (V3DV on the Raspberry Pi 4) gets one; the canvas
+tiles and the compositor's pages are sized by `device.limits()`. On the X399's NVK the device is
+unchanged (32768 px textures, timestamp queries). The adapter is the first discrete GPU, else the
+first integrated one, that can draw the windows (BGRA render targets, compute for the presenter,
+textures of 2048 px or more); every adapter passed over is logged with the reason
+(`GPU adapter … not used: …`), and the limits the device got are logged (`GPU device: …`). An egui
+texture larger than the device takes (a thumbnail or preview the app sized itself) is uploaded at a
+fraction of its size, logged, instead of raising a wgpu error that would lose the device.
+`PHOTOCRAFT_GPU_LIMITS=small` creates the device with a small GPU's limits (wgpu's downlevel ones,
+4 storage buffers per stage, 16 KiB uniform bindings, 4 colour attachments, with 4096 px textures)
+to check this on a big GPU. On the X399 (7 November 2026: open a 24 MP RAW through Camera Raw,
+paint, Gaussian Blur, Unsharp Mask, Add Noise, layer opacity on a 6000 × 4000 document) both
+normal and `small` kept every canvas refresh on the GPU path (`small`: 4096 px tiles) and Camera
+Raw's GPU develop, with no GPU error; paint stroke median 185 / 173 ms, opacity change 50 / 64 ms,
+Gaussian Blur 956 / 1119 ms, Camera Raw preview 101 / 71 ms.
+
 A working Vulkan loader and driver are prerequisites for acceleration; the app
 package does not install or replace graphics drivers. AMD was tested with RADV.
 NVIDIA was tested with the air/OS NVK/NVRM runtime. If necessary, choose a matching

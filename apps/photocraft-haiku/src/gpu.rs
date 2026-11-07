@@ -10,6 +10,7 @@ use std::time::Instant;
 
 use crate::host::Native;
 use crate::present::{self, Presenter, Shown};
+use crate::texture_fit::TextureFit;
 
 const LOG: &str = "photocraft_haiku";
 
@@ -18,6 +19,8 @@ pub struct Gpu {
     mode: present::Mode,
     /// Bumped by every texture upload, which can change any window's pixels.
     textures: u64,
+    /// egui textures larger than the device takes, uploaded smaller.
+    fit: TextureFit,
 }
 
 /// One window's presenter.
@@ -42,13 +45,15 @@ impl Gpu {
         let mut setup = gpu_canvas::wgpu_setup();
         let WgpuSetup::CreateNew(ref mut create) = setup else { return Err("Expected a new GPU device".into()) };
         create.instance_descriptor.backends = wgpu::Backends::VULKAN;
-        create.native_adapter_selector = Some(std::sync::Arc::new(|adapters, _surface| {
-            adapters
-                .iter()
-                .find(|a| matches!(a.get_info().device_type, wgpu::DeviceType::DiscreteGpu | wgpu::DeviceType::IntegratedGpu))
-                .cloned()
-                .ok_or_else(|| "No hardware Vulkan adapter; using software rendering".to_string())
-        }));
+        create.native_adapter_selector = Some(Arc::new(|adapters, _surface| choose_adapter(adapters)));
+        // The app's device, as on the desktop (`gpu_canvas::device_descriptor`): its limits clamped
+        // to the adapter's, with the adapter's own texture and buffer sizes, and timestamp queries
+        // where there are any, so the arm64 boards' GPUs (V3DV's 4096 px textures) get one too. The
+        // canvas and the compositor size their textures by `device.limits()`.
+        create.device_descriptor = Arc::new(|adapter| {
+            let desc = gpu_canvas::device_descriptor(adapter);
+            wgpu::DeviceDescriptor { required_limits: as_small_gpu(desc.required_limits.clone()), ..desc }
+        });
         let instance = pollster::block_on(setup.new_instance());
         let config = WgpuConfiguration { wgpu_setup: setup, ..Default::default() };
         let mut state = pollster::block_on(RenderState::create(&config, &instance, None, RendererOptions::default())).map_err(|e| e.to_string())?;
@@ -57,7 +62,8 @@ impl Gpu {
         state.target_format = present::FORMAT;
         state.renderer = Arc::new(egui::mutex::RwLock::new(Renderer::new(&state.device, present::FORMAT, RendererOptions::default())));
         log::info!(target: LOG, "air/OS GPU: {:?}", state.adapter.get_info());
-        Ok(Self { state, mode: present::Mode::from_env("PHOTOCRAFT_PRESENT"), textures: 0 })
+        log::info!(target: LOG, "GPU device: {}", describe(&state.device));
+        Ok(Self { state, mode: present::Mode::from_env("PHOTOCRAFT_PRESENT"), textures: 0, fit: TextureFit::default() })
     }
 
     /// A presenter for native window `window`.
@@ -84,10 +90,13 @@ impl Gpu {
         }
         self.textures += 1;
         let state = &self.state;
+        let max = state.device.limits().max_texture_dimension_2d as usize;
         let mut renderer = state.renderer.write();
         for (id, images) in &delta.set {
             for image in images {
-                renderer.update_texture(&state.device, &state.queue, *id, image);
+                if let Some(image) = self.fit.fit(*id, image, max) {
+                    renderer.update_texture(&state.device, &state.queue, *id, &image);
+                }
             }
         }
     }
@@ -97,6 +106,7 @@ impl Gpu {
         let mut renderer = self.state.renderer.write();
         for id in ids {
             renderer.free_texture(id);
+            self.fit.free(*id);
         }
     }
 
@@ -187,6 +197,98 @@ impl Surface {
     pub fn image(&mut self) -> Result<egui::ColorImage, String> {
         self.presenter.image()
     }
+}
+
+/// `PHOTOCRAFT_GPU_LIMITS=small`: create the device as on a small GPU (wgpu's downlevel limits: 4
+/// storage buffers per stage, 16 KiB uniform bindings, 4 colour attachments; with V3DV's 4096 px
+/// textures), to check on a big one that the app still runs, or falls back per operation, without
+/// losing the device.
+const LIMITS_VAR: &str = "PHOTOCRAFT_GPU_LIMITS";
+/// The smallest texture side worth drawing a window into.
+const MIN_TEXTURE_SIDE: u32 = 2048;
+
+/// Whether [`LIMITS_VAR`] asks for a small GPU's limits.
+fn small_gpu() -> bool {
+    std::env::var(LIMITS_VAR).is_ok_and(|v| v.trim().eq_ignore_ascii_case("small"))
+}
+
+/// `limits`, lowered to a small GPU's when [`LIMITS_VAR`] asks for it.
+fn as_small_gpu(limits: wgpu::Limits) -> wgpu::Limits {
+    if !small_gpu() {
+        return limits;
+    }
+    limits.or_worse_values_from(&wgpu::Limits { max_texture_dimension_1d: 4096, max_texture_dimension_2d: 4096, ..wgpu::Limits::downlevel_defaults() })
+}
+
+/// Why `adapter` can't draw the windows, or `None` when it can.
+fn unusable(adapter: &wgpu::Adapter) -> Option<String> {
+    let info = adapter.get_info();
+    if !matches!(info.device_type, wgpu::DeviceType::DiscreteGpu | wgpu::DeviceType::IntegratedGpu) {
+        // Software Vulkan (lavapipe) draws slower than the rasteriser does.
+        return Some(format!("not a hardware GPU ({:?})", info.device_type));
+    }
+    use wgpu::TextureUsages as U;
+    let needed = U::RENDER_ATTACHMENT | U::COPY_SRC | U::COPY_DST | U::TEXTURE_BINDING;
+    let usages = adapter.get_texture_format_features(present::FORMAT).allowed_usages;
+    if !usages.contains(needed) {
+        return Some(format!("{:?} textures lack {:?}", present::FORMAT, needed.difference(usages)));
+    }
+    if !adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::COMPUTE_SHADERS) {
+        return Some("no compute shaders (the presenter compares frames with one)".into());
+    }
+    let l = as_small_gpu(adapter.limits());
+    if l.max_texture_dimension_2d < MIN_TEXTURE_SIDE {
+        return Some(format!("textures up to {} px only", l.max_texture_dimension_2d));
+    }
+    // The presenter's comparison runs 16 × 16 workgroups writing one storage buffer.
+    if l.max_compute_invocations_per_workgroup < 256
+        || l.max_compute_workgroup_size_x < 16
+        || l.max_compute_workgroup_size_y < 16
+        || l.max_storage_buffers_per_shader_stage < 1
+    {
+        return Some(format!(
+            "compute too small for the presenter ({} invocations per workgroup, {} storage buffers per stage)",
+            l.max_compute_invocations_per_workgroup, l.max_storage_buffers_per_shader_stage
+        ));
+    }
+    None
+}
+
+/// The hardware adapter to draw with, a discrete GPU before an integrated one; every adapter
+/// left out is logged with the reason.
+fn choose_adapter(adapters: &[wgpu::Adapter]) -> Result<wgpu::Adapter, String> {
+    let mut best: Option<&wgpu::Adapter> = None;
+    for adapter in adapters {
+        let info = adapter.get_info();
+        if let Some(why) = unusable(adapter) {
+            log::info!(target: LOG, "GPU adapter {} ({}, {}) not used: {why}", info.name, info.driver, info.driver_info);
+            continue;
+        }
+        let rank = |a: &wgpu::Adapter| u8::from(a.get_info().device_type == wgpu::DeviceType::DiscreteGpu);
+        if best.is_none_or(|b| rank(adapter) > rank(b)) {
+            best = Some(adapter);
+        }
+    }
+    best.cloned().ok_or_else(|| "No usable hardware Vulkan adapter; using software rendering".to_string())
+}
+
+/// What the device got, for the log.
+fn describe(device: &wgpu::Device) -> String {
+    let l = device.limits();
+    format!(
+        "textures {} px, buffers {} MiB, storage bindings {} MiB, {} storage buffers and {} storage textures per stage, \
+         uniform bindings {} KiB, {} colour attachments, {} invocations per workgroup, features {:?}{}",
+        l.max_texture_dimension_2d,
+        l.max_buffer_size >> 20,
+        l.max_storage_buffer_binding_size >> 20,
+        l.max_storage_buffers_per_shader_stage,
+        l.max_storage_textures_per_shader_stage,
+        l.max_uniform_buffer_binding_size >> 10,
+        l.max_color_attachments,
+        l.max_compute_invocations_per_workgroup,
+        device.features(),
+        if small_gpu() { format!(" ({LIMITS_VAR}=small)") } else { String::new() }
+    )
 }
 
 /// A small, fast hash (FxHash's mix, as `raster.rs`) of everything that decides a frame's pixels,
