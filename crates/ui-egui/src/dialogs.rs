@@ -788,6 +788,10 @@ fn about_tab_body(app: &mut PhotocraftApp, ui: &mut egui::Ui, tab: &str) {
         _ => {
             ui.label(tl!("PhotoCraft — an open-source, native image editor written in Rust."));
             ui.label(crate::i18n::fmt(tl!("Version {version}"), &[("version", &photocraft_engine::build_info::long_version())]));
+            // air/OS builds are a modified version: LICENSE-brand.txt lets them say, in plain
+            // text, what they are based on, but not present themselves as an ArtCraft product.
+            #[cfg(target_os = "haiku")]
+            ui.label("PhotoCraft for air/OS is based on PhotoCraft by the ArtCraft team; it is not an ArtCraft product.");
             ui.add_space(12.0);
             ui.vertical_centered(|ui| {
                 crate::links::discord_button(app, ui, 220.0);

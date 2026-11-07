@@ -228,6 +228,13 @@ community links (Help › Discord, the Discord button on the start screen and in
 About) stay: they open the web browser, and upstream has no switch for the host
 to hide them.
 
+### No ArtCraft marks
+
+This fork carries no ArtCraft marks, as `docs/brand/LICENSE-brand.txt` requires of a published
+modified version (`docs/brand/README.md`); the start screen and About show PhotoCraft's own
+icon. Since `0.20.1~airos1-4` the About box also says, on air/OS, that the port is based on
+PhotoCraft by the ArtCraft team and is not an ArtCraft product.
+
 ### Windows: one `BWindow` per egui viewport
 
 The desktop app opens floating panels, extra document windows (Window › Arrange
