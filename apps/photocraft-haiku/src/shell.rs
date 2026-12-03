@@ -48,6 +48,9 @@ pub struct Shell {
     /// ([`frame_interval`]).
     last_root: Instant,
     min_interval: Duration,
+    /// air/OS Mobile: the touch layout's presentation, metrics and native sheets, and its state.
+    touch: crate::touch::Touch,
+    touch_layout: crate::touch::photo::Layout,
 }
 
 /// The shortest time between two frames of the main window: one refresh of the main screen
@@ -154,6 +157,8 @@ impl Shell {
             drop_at,
             pen: false,
             last_root: Instant::now(),
+            touch: crate::touch::Touch::new(ui_scale),
+            touch_layout: crate::touch::photo::Layout::default(),
             min_interval: {
                 let interval = frame_interval(std::env::var("PHOTOCRAFT_MAX_FPS").ok().as_deref(), host::refresh_rate());
                 log::info!(target: LOG, "frames at most every {:.2} ms (screen {:.1} Hz)", interval.as_secs_f64() * 1e3, host::refresh_rate());
@@ -278,6 +283,21 @@ impl Shell {
                 }
                 kind::COLORS => {
                     self.check_density();
+                    self.touch.refresh();
+                    self.viewports.request(ViewportId::ROOT, Duration::ZERO);
+                }
+                // MobileShell switched the main window's presentation (it can repeat).
+                kind::MOBILE_VIEW if ev.window == self.root => {
+                    let mobile = ev.x != 0.0;
+                    if mobile != self.touch.mobile {
+                        log::info!(target: LOG, "{} layout", if mobile { "touch" } else { "desktop" });
+                        self.touch.mobile = mobile;
+                        self.touch.refresh();
+                    }
+                    self.viewports.request(ViewportId::ROOT, Duration::ZERO);
+                }
+                kind::SHEET_ANSWER => {
+                    self.touch.answer(ev.id, ev.buttons);
                     self.viewports.request(ViewportId::ROOT, Duration::ZERO);
                 }
                 // A panel's answer after its caller stopped waiting has nobody to go to.
@@ -311,7 +331,11 @@ impl Shell {
             let ctx = ui.ctx().clone();
             closing = ctx.input(|i| i.viewport().close_requested());
             self.app.frame_logic(&ctx, &mut self.frame_info);
-            self.app.frame_ui(ui, &mut self.frame_info);
+            if self.touch.mobile {
+                crate::touch::photo::frame(&mut self.app, ui, &mut self.touch, &mut self.touch_layout, &mut self.frame_info);
+            } else {
+                self.app.frame_ui(ui, &mut self.frame_info);
+            }
         });
         let t1 = Instant::now();
         self.frame_info.cpu_usage = Some((t1 - t0).as_secs_f32());

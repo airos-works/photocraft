@@ -153,6 +153,14 @@ race in the driver's nvrm path rather than in what PhotoCraft submits. The edito
 to the CPU renderer as designed (`GPU device was lost; using the CPU renderer.`) and keeps the
 documents.
 
+## air/OS Mobile (touch layout)
+
+Since `0.20.1~airos1-7`, under MobileShell the main window switches to a touch layout after iPhoto for
+iPad: a metal top bar (Documents, Undo, Redo, ⋯), the tools as a bottom strip
+(phone) or a left rail (tablet), and the Brush, Layers, Adjust, Color and
+History panes as sheets. The native menu bar is hidden while it shows. See
+[mobile.md](mobile.md).
+
 ## Build and package
 
 ```sh
