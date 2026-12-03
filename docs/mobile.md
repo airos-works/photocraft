@@ -26,9 +26,13 @@ Settings and About (only what is enabled).
 
 **Phone**
 
-- The canvas fills the middle. Two fingers (a touchpad) or MobileShell's
-  finger slide pan it; the floating **− / fit / +** buttons over its bottom
-  right corner zoom.
+- The canvas fills the middle. A finger on it works the tool in use: it
+  paints, erases, clones, selects, crops, moves, places text and shapes,
+  in any direction, as a mouse would (see *Painting with a finger* below).
+  With the **Hand** or **Zoom** tool a finger slide pans the canvas
+  instead (Zoom's tap zooms in); two fingers on a touchpad pan with any
+  tool. The floating **− / fit / +** buttons over its bottom right corner
+  zoom.
 - Bottom bar, two rows: the tools in a strip that scrolls sideways (Move,
   Marquee, Lasso, Quick Selection, Crop, Eyedropper, Healing, Brush, Clone,
   Eraser, Gradient, Blur, Dodge, Type, Shape, Hand, Zoom; a second tap on the
@@ -52,6 +56,27 @@ Settings and About (only what is enabled).
 | Color | the desktop's Color panel |
 | History | the desktop's History panel |
 
+## Painting with a finger
+
+PhotoCraft asks MobileShell for direct touch (Mobile Kit 4) on the canvas:
+while a tool that paints, selects, moves or places is chosen, a finger that
+comes down on the canvas is a mouse there (the press where it lands, the
+moves, the release where it lifts), so a brush stroke starts at once and
+goes where the finger goes, and a long press neither selects text nor brings
+up the shell's Edit menu. The rest of the window (the bars, the tool strip,
+the pane sheets and their lists) keeps the shell's finger scrolling. The
+Hand and Zoom tools switch direct touch off, so a finger slide pans the
+canvas; so does any egui dialog, menu or pop-up open over the canvas, whose
+lists a finger then scrolls.
+
+The whole window is one GPU view, so the canvas's rectangle (the editor's
+`last_canvas_rect`, which follows the bars and sheets as they open and
+close) goes to the host after each frame (`src/touch/photo.rs`
+`direct_rect`, `Shell::update_direct_touch`, `pc_host_direct_touch` →
+`BMobileKit::SetDirectTouch(view, rect)`), only when it changed. A shell
+without direct touch (MobileShell before Mobile Kit 4) ignores it: there a
+finger slide pans the canvas, and painting needs a pen or a mouse.
+
 ## How it works
 
 - `native/host.cpp`: `BMobileKit::PrepareWindow` on the main window; on
@@ -59,7 +84,8 @@ Settings and About (only what is enabled).
   restores its size limits and sends `PC_MOBILE_VIEW` to Rust.
   `pc_host_mobile_metrics` (TargetSize, ControlHeight, font size, the kit's
   skin colours), `pc_host_action_sheet` (answers with `PC_SHEET_ANSWER`, the
-  item's index or -1) and `pc_host_toast`. `native/mobile-kit/MobileKit.h`
+  item's index or -1), `pc_host_toast` and `pc_host_direct_touch`.
+  `native/mobile-kit/MobileKit.h`
   is a pinned copy of the header-only kit (see its `UPSTREAM.md`).
 - `src/touch/`: `kit.rs` draws the kit's materials with egui (bars, metal
   buttons, segmented controls, sliders, sheets); it is the same file in every
@@ -81,17 +107,32 @@ quit the shell (`hey application/x-vnd.airOS-MobileShell quit`) to come back
 to the desktop. Phone and tablet were tested at 720×1280 and 1280×800 screen modes (in a
 VM, start it with that mode: `screenmode` may refuse a portrait mode live).
 
+Direct touch was tested the same way under MobileShell built from the Haiku
+branch `mobile-direct-touch`, with its `mobile_touch` filter copied to
+`~/config/non-packaged/add-ons/input_server/filters/` (input_server loads it
+in place of the system's at once): brush strokes in both diagonals, a long
+press (a dab, no Edit menu), a marquee, the Size slider and the lists in the
+sheets, the tool rail and strip scrolling, panning with the Hand tool after
+zooming in, a Curves dialog over the canvas (the finger pans there), the
+canvas growing back when a sheet closes, at 1280×800 and 720×1280; the
+desktop afterwards; and the image's own shell, where a finger pans as
+before.
+
 In a VM with virtio-vga there is no Vulkan adapter: PhotoCraft draws on the
 CPU ("air/OS renderer: CPU"), which works but is slower; filters and the
 brush engine run on the CPU too.
 
 ## Not done
 
-- No pinch: MobileShell turns one finger into clicks and slides (wheel
-  events), so zoom is on buttons, and a finger slide on the canvas pans
-  instead of painting. To paint, press and hold, then drag: MobileShell turns
-  a held finger into a pressed button. After the hold the shell also shows
-  its own Edit menu (Cut, Copy, Paste) over the canvas until the next tap.
+- No pinch: MobileShell has no multi-touch, so zoom is on the buttons and
+  the Zoom tool, and panning while painting means choosing the Hand tool
+  (or the scroll of a touchpad's two fingers).
+- A finger has no pressure: a stroke paints at the brush's full size and
+  opacity.
+- With direct touch, panning while a painting tool is chosen takes the Hand
+  tool (or the zoom buttons); there is no two-finger pan on a touch screen.
+- Dialogs over the canvas (Curves, Levels…) take a finger as a slide while
+  they are open, so dragging a curve's point needs a mouse or a pen.
 - Dialogs (adjustments, New, Export As, Settings) are the desktop's egui
   windows, sized for a mouse; on a phone they are cramped.
 - Text fields are egui's: whether MobileShell's keyboard comes up for them

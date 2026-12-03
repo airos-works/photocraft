@@ -51,6 +51,8 @@ pub struct Shell {
     /// air/OS Mobile: the touch layout's presentation, metrics and native sheets, and its state.
     touch: crate::touch::Touch,
     touch_layout: crate::touch::photo::Layout,
+    /// The main window's direct touch rectangle as the host has it (logical pixels).
+    direct: Option<[f32; 4]>,
 }
 
 /// The shortest time between two frames of the main window: one refresh of the main screen
@@ -159,6 +161,7 @@ impl Shell {
             last_root: Instant::now(),
             touch: crate::touch::Touch::new(ui_scale),
             touch_layout: crate::touch::photo::Layout::default(),
+            direct: None,
             min_interval: {
                 let interval = frame_interval(std::env::var("PHOTOCRAFT_MAX_FPS").ok().as_deref(), host::refresh_rate());
                 log::info!(target: LOG, "frames at most every {:.2} ms (screen {:.1} Hz)", interval.as_secs_f64() * 1e3, host::refresh_rate());
@@ -339,6 +342,7 @@ impl Shell {
         });
         let t1 = Instant::now();
         self.frame_info.cpu_usage = Some((t1 - t0).as_secs_f32());
+        self.update_direct_touch();
         self.drop_at.set(None);
         services::check_pick();
         // The main window's close button, Close Window or Quit: the editor asks about unsaved
@@ -355,6 +359,18 @@ impl Shell {
             self.viewports.request(ViewportId::ROOT, Duration::ZERO);
         }
         log::debug!(target: LOG, "frame: interface {:.1} ms, output and drawing {:.1} ms", (t1 - t0).as_secs_f64() * 1e3, t1.elapsed().as_secs_f64() * 1e3);
+    }
+
+    /// Tells the host where on the main window a finger draws (the touch layout's canvas with a
+    /// painting or selection tool), in logical pixels, when that changed.
+    fn update_direct_touch(&mut self) {
+        let k = self.ctx.pixels_per_point() / self.dev;
+        let rect = if self.touch.mobile { self.touch_layout.direct } else { None };
+        let rect = rect.map(|r| [(r.min.x * k).round(), (r.min.y * k).round(), (r.max.x * k).round() - 1.0, (r.max.y * k).round() - 1.0]);
+        if rect != self.direct {
+            self.direct = rect;
+            host::direct_touch(self.root, rect);
+        }
     }
 
     /// What quitting does besides closing the windows (`on_exit` in the desktop app).

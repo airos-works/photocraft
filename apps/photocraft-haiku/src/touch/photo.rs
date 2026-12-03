@@ -3,7 +3,9 @@
 //! ⋯ with the File commands in a native action sheet), the tools as a glyph bar (along the
 //! bottom of a phone, a rail down the side of a tablet), and the Brush, Layers, Adjust, Color and
 //! History panes as sheets (from the bottom on a phone, a column on the right of a tablet), with
-//! touch-sized sliders for the brush. Zoom buttons float over the canvas; a finger pans it.
+//! touch-sized sliders for the brush. Zoom buttons float over the canvas. A finger paints and
+//! selects on the canvas with the tool in use (MobileShell's direct touch, see [`direct_rect`]);
+//! with the Hand or Zoom tool it pans the canvas.
 //!
 //! The editor draws as on the desktop with its menu bar, options bar, toolbar, status bar and
 //! dock switched off for the touch frames only (see [`Chrome`]), so the desktop layout comes
@@ -96,6 +98,8 @@ pub struct Layout {
     share: Vec<String>,
     /// The Brush pane lists the brush presets.
     presets: bool,
+    /// Where a finger draws instead of panning, after the last frame (egui points).
+    pub direct: Option<Rect>,
 }
 
 /// The desktop chrome the touch frames switch off, and the user's own settings for it.
@@ -174,9 +178,33 @@ pub fn frame(app: &mut PhotocraftApp, ui: &mut Ui, touch: &mut Touch, layout: &m
     let chrome = Chrome::take(app);
     app.frame_ui(ui, info);
     chrome.restore(app);
-    if !home && app.session.active().is_some() {
+    let editing = !home && app.session.active().is_some();
+    if editing {
         zoom_buttons(app, &ctx, &m, canvas);
     }
+    layout.direct = if editing { direct_rect(&ctx, app.ui.tool, app.last_canvas_rect) } else { None };
+}
+
+/// The id of the zoom buttons' area over the canvas.
+fn zoom_area() -> egui::Id {
+    egui::Id::unique("pc-touch-zoom")
+}
+
+/// Where a finger is a mouse rather than a slide that pans (MobileShell's direct touch, Mobile
+/// Kit 4): the canvas, while a tool that paints, selects, moves or places is chosen. The Hand and
+/// Zoom tools leave it to pan the canvas (and Zoom's tap to zoom), and so does anything floating
+/// over the canvas (a dialog, a menu, a pop-up) whose lists the finger scrolls; the zoom buttons
+/// take taps either way.
+fn direct_rect(ctx: &egui::Context, tool: Tool, canvas: Rect) -> Option<Rect> {
+    if matches!(tool, Tool::Hand | Tool::Zoom) || !canvas.is_positive() {
+        return None;
+    }
+    let covered = ctx.memory(|mem| {
+        mem.areas().visible_layer_ids().into_iter().any(|layer| {
+            matches!(layer.order, egui::Order::Middle | egui::Order::Foreground) && layer.id != zoom_area() && mem.area_rect(layer.id).is_some_and(|r| r.intersects(canvas))
+        })
+    });
+    (!covered).then_some(canvas)
 }
 
 /// The ⋯ sheet's choice.
@@ -474,7 +502,7 @@ fn zoom_buttons(app: &mut PhotocraftApp, ctx: &egui::Context, m: &Metrics, canva
     if !canvas.is_positive() || canvas.width() < m.target * 4.0 {
         return;
     }
-    let area = egui::Area::new(egui::Id::unique("pc-touch-zoom")).order(egui::Order::Foreground).fixed_pos(at - vec2(m.target * 3.0, m.target)).interactable(true);
+    let area = egui::Area::new(zoom_area()).order(egui::Order::Foreground).fixed_pos(at - vec2(m.target * 3.0, m.target)).interactable(true);
     let hit = area
         .show(ctx, |ui| {
             let origin = ui.max_rect().min;

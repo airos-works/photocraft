@@ -135,6 +135,7 @@ unsafe extern "C" {
     fn pc_host_mobile_metrics(metrics: *mut MobileMetrics);
     fn pc_host_action_sheet(id: i32, title: *const c_char, items: *const c_char) -> i32;
     fn pc_host_toast(text: *const c_char, glyph: i32);
+    fn pc_host_direct_touch(id: i32, left: f32, top: f32, right: f32, bottom: f32);
 }
 
 /// Text for C: interior NULs (never in what we pass) are dropped rather than failing.
@@ -624,4 +625,13 @@ pub fn toast(text: &str, glyph: i32) {
     let t = c(text);
     // SAFETY: a valid C string; the toast copies it.
     unsafe { pc_host_toast(t.as_ptr(), glyph) }
+}
+
+/// Mobile Kit's direct touch (version 4): a finger on `rect` of `window`'s view (logical pixels,
+/// left, top, right, bottom) presses, drags and releases like a mouse instead of scrolling;
+/// `None` switches it off. Ignored by a shell without it.
+pub fn direct_touch(window: i32, rect: Option<[f32; 4]>) {
+    let [l, t, r, b] = rect.unwrap_or([0.0, 0.0, -1.0, -1.0]);
+    // SAFETY: plain values.
+    unsafe { pc_host_direct_touch(window, l, t, r, b) }
 }
