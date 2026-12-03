@@ -182,7 +182,7 @@ pub fn frame(app: &mut PhotocraftApp, ui: &mut Ui, touch: &mut Touch, layout: &m
     if editing {
         zoom_buttons(app, &ctx, &m, canvas);
     }
-    layout.direct = if editing { direct_rect(&ctx, app.ui.tool, app.last_canvas_rect) } else { None };
+    layout.direct = if editing { direct_rect(&ctx, app.ui.tool, app.last_canvas_rect, m.target * 3.0) } else { None };
 }
 
 /// The id of the zoom buttons' area over the canvas.
@@ -193,15 +193,21 @@ fn zoom_area() -> egui::Id {
 /// Where a finger is a mouse rather than a slide that pans (MobileShell's direct touch, Mobile
 /// Kit 4): the canvas, while a tool that paints, selects, moves or places is chosen. The Hand and
 /// Zoom tools leave it to pan the canvas (and Zoom's tap to zoom), and so does anything floating
-/// over the canvas (a dialog, a menu, a pop-up) whose lists the finger scrolls; the zoom buttons
-/// take taps either way.
-fn direct_rect(ctx: &egui::Context, tool: Tool, canvas: Rect) -> Option<Rect> {
+/// over the canvas (a dialog, a menu, a pop-up) whose lists the finger scrolls: a window or area
+/// covering at least `big` points of the canvas both ways. Strips over it (the zoom buttons, a
+/// tool's on-canvas bar) take taps and drags as a mouse's either way.
+fn direct_rect(ctx: &egui::Context, tool: Tool, canvas: Rect, big: f32) -> Option<Rect> {
     if matches!(tool, Tool::Hand | Tool::Zoom) || !canvas.is_positive() {
         return None;
     }
     let covered = ctx.memory(|mem| {
         mem.areas().visible_layer_ids().into_iter().any(|layer| {
-            matches!(layer.order, egui::Order::Middle | egui::Order::Foreground) && layer.id != zoom_area() && mem.area_rect(layer.id).is_some_and(|r| r.intersects(canvas))
+            matches!(layer.order, egui::Order::Middle | egui::Order::Foreground)
+                && layer.id != zoom_area()
+                && mem.area_rect(layer.id).is_some_and(|r| {
+                    let over = r.intersect(canvas);
+                    over.width() >= big && over.height() >= big
+                })
         })
     });
     (!covered).then_some(canvas)

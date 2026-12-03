@@ -66,8 +66,9 @@ goes where the finger goes, and a long press neither selects text nor brings
 up the shell's Edit menu. The rest of the window (the bars, the tool strip,
 the pane sheets and their lists) keeps the shell's finger scrolling. The
 Hand and Zoom tools switch direct touch off, so a finger slide pans the
-canvas; so does any egui dialog, menu or pop-up open over the canvas, whose
-lists a finger then scrolls.
+canvas; so does an egui dialog, menu or pop-up open over the canvas that
+covers at least three touch targets of it both ways, whose lists a finger
+then scrolls (the zoom buttons and other small floating bits do not count).
 
 The whole window is one GPU view, so the canvas's rectangle (the editor's
 `last_canvas_rect`, which follows the bars and sheets as they open and
