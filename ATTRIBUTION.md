@@ -167,3 +167,9 @@ its MIT notice is retained at `apps/photocraft-haiku/LICENSE-MIT-PdfCraft`.
 `tools/haiku/hvif.py` comes from [Burrow](https://github.com/jmgasper/burrow),
 Copyright (c) 2026 Burrow contributors, MIT (`tools/haiku/LICENSE-Burrow`).
 Vendored dependency provenance and changes are listed in `vendor/README.md`.
+
+## Native air/OS controls
+
+| Asset | Author | Source | Licence | Use |
+| --- | --- | --- | --- | --- |
+| `apps/photocraft-haiku/native/mobile-kit/MobileKit.h` (glyph paths) | Pictogrammers and contributors | [Material Design Icons 7.4.47](https://github.com/Templarian/MaterialDesign-SVG/tree/v7.4.47) | Apache-2.0 | Outlines adapted to BShape for Mobile Kit controls |
