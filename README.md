@@ -81,12 +81,12 @@ This independent fork ports [PhotoCraft by the ArtCraft team](https://github.com
 <!-- airos-ci:latest-builds:start -->
 ## Latest builds
 
-Built automatically by air/OS CI from commit `d562f7f` on 2026-12-13 ([all files](https://github.com/airos-works/photocraft/releases/tag/latest)).
+Built automatically by air/OS CI from commit `7e4a8c2` on 2026-12-13 ([all files](https://github.com/airos-works/photocraft/releases/tag/latest)).
 
 | Architecture | Package |
 |---|---|
-| arm64 | [photocraft-0.20.1.airos1-12-arm64.hpkg](https://github.com/airos-works/photocraft/releases/download/latest/photocraft-0.20.1.airos1-12-arm64.hpkg) |
-| x86_64 | [photocraft-0.20.1.airos1-12-x86_64.hpkg](https://github.com/airos-works/photocraft/releases/download/latest/photocraft-0.20.1.airos1-12-x86_64.hpkg) |
+| arm64 | [photocraft-0.20.1.airos1-14-arm64.hpkg](https://github.com/airos-works/photocraft/releases/download/latest/photocraft-0.20.1.airos1-14-arm64.hpkg) |
+| x86_64 | [photocraft-0.20.1.airos1-14-x86_64.hpkg](https://github.com/airos-works/photocraft/releases/download/latest/photocraft-0.20.1.airos1-14-x86_64.hpkg) |
 
 Install with `pkgman install <file>`, or copy the file into `/boot/system/packages`. Haiku SDK: x86_64 hrev60207-3577-g637ce93141, arm64 hrev60207-3577-g637ce93141.
 <!-- airos-ci:latest-builds:end -->
