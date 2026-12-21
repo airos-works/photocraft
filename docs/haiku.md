@@ -1,7 +1,7 @@
 # PhotoCraft on air/OS
 
-This independent fork of PhotoCraft 0.20.1 (upstream `d93e65d00186`) runs the full
-Rust editor on air/OS / Haiku x86_64. It retains the document engine, layers,
+This independent fork of PhotoCraft 0.24.6 (upstream `2481bfc95c34`) runs the full
+Rust editor on air/OS / Haiku x86_64 and arm64. It retains the document engine, layers,
 brushes, masks, adjustments, codecs, colour management, 8/16/32-bit documents,
 recovery, preferences and authenticated automation. The native Be API host,
 input mapping and software rasterizer reuse the existing *craft ports.
@@ -579,11 +579,10 @@ fork, so the vendored crates are unchanged, and its workflows still pin craft-fo
 - **Edit Contents in another application** (`open_external_svg`): an SVG, AI, PDF or EPS Smart
   Object can be edited in an external program; the host uses the desktop app's
   `external_svg.rs` (by path), which writes a working copy to a temporary folder, starts the
-  program on it and brings each save back as an undo step. No VectorCraft or Illustrator exists
-  for air/OS, so choose the editor (such as Inkscape) with Other application; VectorCraft is
-  looked for only in upstream's Unix places and is reported as not found. AI/PDF/EPS sources need
-  VectorCraft's CLI for their previews, so only SVG works here. PhotoCraft's internal editor
-  stays available.
+  program on it and brings each save back as an undo step. PhotoCraft looks for VectorCraft
+  in the system and user apps folders. Choose Other application to use a different editor.
+  AI, PDF and EPS previews require the CLI included with VectorCraft 0.25.3 for air/OS.
+  SVG editing works without the CLI. PhotoCraft's internal editor stays available.
 - Not hooked up: upstream's start-up failure dialog (`startup_report`; the host already shows an
   alert when the interface can't start), glibc malloc tuning (Linux only), and the new
   `alert` sound (unset, as on every platform, so it falls back to the Beep sound).

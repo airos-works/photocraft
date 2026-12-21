@@ -241,8 +241,7 @@ pub fn native(automation: Option<photocraft_automation::AuthorizedWorkspace>, ct
             }
             Ok(Some(bytes))
         })),
-        // Smart Object › Edit Contents in another application. No VectorCraft or Illustrator
-        // exists for air/OS: Other application runs the chosen executable on a working copy.
+        // Edit a working copy in the installed VectorCraft or another selected application.
         open_external_svg: Some(Box::new(crate::external_svg::open)),
         settings: Some(craft::settings::SettingsStore::open_with(photocraft_engine::prefs::store_options(config_dir().as_deref()))),
         append_text: Some(Box::new(|path: &str, text: &str| {

@@ -212,6 +212,13 @@ mod native {
                 installs.push(Install::Bundle(home.join("Applications/VectorCraft.app")));
             }
         }
+        #[cfg(target_os = "haiku")]
+        {
+            installs.push(Install::Executable(PathBuf::from("/boot/system/apps/VectorCraft")));
+            if let Some(home) = home {
+                installs.push(Install::Executable(home.join("config/apps/VectorCraft")));
+            }
+        }
         if let Some(home) = home {
             installs.push(Install::Executable(home.join(".local/share/flatpak/app/ai.storyteller.vectorcraft/current/active/files/bin/vectorcraft")));
         }
@@ -1189,6 +1196,10 @@ mod native {
             assert_eq!(
                 other,
                 [
+                    #[cfg(target_os = "haiku")]
+                    Install::Executable(PathBuf::from("/boot/system/apps/VectorCraft")),
+                    #[cfg(target_os = "haiku")]
+                    Install::Executable(home.join("config/apps/VectorCraft")),
                     Install::Executable(home.join(".local/share/flatpak/app/ai.storyteller.vectorcraft/current/active/files/bin/vectorcraft")),
                     Install::Executable(PathBuf::from("/usr/local/bin/vectorcraft")),
                     Install::Executable(PathBuf::from("/usr/bin/vectorcraft")),
