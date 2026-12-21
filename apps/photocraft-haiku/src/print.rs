@@ -165,8 +165,14 @@ impl PageSource for PdfPages {
         let pages = self.pdf.pages();
         let page = pages.get(page).ok_or_else(|| failed("the PDF has fewer pages"))?;
         let (w, h) = (u16::try_from(width).map_err(|_| failed("page too large"))?, u16::try_from(height).map_err(|_| failed("page too large"))?);
-        let settings =
-            hayro::RenderSettings { x_scale: scale, y_scale: scale, width: Some(w), height: Some(h), bg_color: hayro::vello_cpu::color::palette::css::WHITE };
+        let settings = hayro::RenderSettings {
+            x_scale: scale,
+            y_scale: scale,
+            width: Some(w),
+            height: Some(h),
+            bg_color: hayro::vello_cpu::color::palette::css::WHITE,
+            ..hayro::RenderSettings::default()
+        };
         let cache = hayro::RenderCache::new();
         let pixmap = hayro::render(page, &cache, &hayro::hayro_interpret::InterpreterSettings::default(), &settings);
         // Drawn on opaque white: premultiplied is the same as straight.

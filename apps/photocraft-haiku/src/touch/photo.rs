@@ -13,10 +13,10 @@
 
 use egui::{Color32, Rect, Ui, pos2, vec2};
 use photocraft_ui_egui::PhotocraftApp;
-use photocraft_ui_egui::dock::Group;
 use photocraft_ui_egui::state::Tool;
+use photocraft_ui_egui::touch_api::Group;
 
-use super::kit::{self, Face, Glyph, Metrics, Segment, SheetPlace, Shape2};
+use super::kit::{self, Face, Glyph, Metrics, Segment, Shape2, SheetPlace};
 use super::{SheetItem, Touch, glyph};
 
 /// The panes the layout opens as sheets.
@@ -29,7 +29,8 @@ pub enum Pane {
     History,
 }
 
-const PANES: [(Pane, &str); 5] = [(Pane::Brush, "Brush"), (Pane::Layers, "Layers"), (Pane::Adjust, "Adjust"), (Pane::Color, "Color"), (Pane::History, "History")];
+const PANES: [(Pane, &str); 5] =
+    [(Pane::Brush, "Brush"), (Pane::Layers, "Layers"), (Pane::Adjust, "Adjust"), (Pane::Color, "Color"), (Pane::History, "History")];
 
 /// The tools of the touch tool bar, in Photoshop's toolbar order; each slot shows its group's
 /// tool in use (the Lasso slot shows the Polygonal Lasso when that is chosen).
@@ -107,21 +108,15 @@ struct Chrome {
     menu_bar: bool,
     options_bar: bool,
     status_bar: bool,
-    toolbar: bool,
-    dock: bool,
-    properties: bool,
 }
 
 impl Chrome {
     fn take(app: &mut PhotocraftApp) -> Self {
         let p = &mut app.ui.panels;
-        let saved = Self { menu_bar: p.menu_bar, options_bar: p.options_bar, status_bar: p.status_bar, toolbar: p.toolbar, dock: p.dock, properties: p.properties };
+        let saved = Self { menu_bar: p.menu_bar, options_bar: p.options_bar, status_bar: p.status_bar };
         p.menu_bar = false;
         p.options_bar = false;
         p.status_bar = false;
-        p.toolbar = false;
-        p.dock = false;
-        p.properties = false;
         saved
     }
 
@@ -133,9 +128,6 @@ impl Chrome {
         p.menu_bar = keep(p.menu_bar, self.menu_bar);
         p.options_bar = keep(p.options_bar, self.options_bar);
         p.status_bar = keep(p.status_bar, self.status_bar);
-        p.toolbar = keep(p.toolbar, self.toolbar);
-        p.dock = keep(p.dock, self.dock);
-        p.properties = keep(p.properties, self.properties);
     }
 }
 
@@ -158,7 +150,7 @@ pub fn frame(app: &mut PhotocraftApp, ui: &mut Ui, touch: &mut Touch, layout: &m
     m.apply_spacing(ui.style_mut());
     let phone = m.is_phone(ui.max_rect().width());
     let documents = app.session.documents().len();
-    let home = app.ui.chrome.shows_home(documents, app.session.prefs().general.auto_show_home_screen) || documents == 0;
+    let home = app.ui.chrome.shows_home(documents, app.session.documents_generation(), app.session.prefs().general.auto_show_home_screen) || documents == 0;
     top_bar(app, ui, touch, layout, &m, phone, home);
     if !home {
         if phone {
@@ -297,11 +289,11 @@ fn short(s: &str, max: usize) -> String {
 }
 
 fn open_share(app: &PhotocraftApp, touch: &mut Touch, layout: &mut Layout) {
-    let items = photocraft_ui_egui::menus::menu_items(app);
+    let items = photocraft_ui_egui::menus::menu_rows(app);
     let mut sheet = Vec::new();
     layout.share.clear();
     for (id, g) in SHARE {
-        let Some(item) = items.iter().find(|it| it.id == *id) else { continue };
+        let Some(item) = items.iter().find(|it| it.command.id == *id) else { continue };
         if !item.enabled {
             continue;
         }
@@ -315,7 +307,10 @@ fn open_share(app: &PhotocraftApp, touch: &mut Touch, layout: &mut Layout) {
 /// A tool slot's icon in the editor's own icon set.
 fn tool_face(tool: Tool) -> impl Fn(&Ui, Rect, Color32) {
     move |ui: &Ui, rect: Rect, color: Color32| {
-        photocraft_ui_egui::icons::paint(ui, rect, photocraft_ui_egui::icons::tool_icon(tool), rect.height(), color);
+        use craft::ui::primitives::{IconSpec, paint_icon};
+        let env = craft::ui::runtime::env::Env::of(ui);
+        let _ = color;
+        paint_icon(ui.painter(), &env.tokens, craft::i18n::Direction::Ltr, rect, &IconSpec::svg(photocraft_ui_egui::icons::tool_icon(tool)));
     }
 }
 
@@ -346,7 +341,8 @@ fn phone_bar(app: &mut PhotocraftApp, ui: &mut Ui, touch: &Touch, layout: &mut L
     kit::bottom_bar(ui, m, "pc-touch-bottom", 2.0, |ui| {
         let rect = ui.max_rect();
         let tools = Rect::from_min_max(pos2(rect.left(), rect.top() + 2.0), pos2(rect.right(), rect.top() + 2.0 + m.target));
-        let mut strip = ui.new_child(egui::UiBuilder::new().max_rect(tools.shrink2(vec2(m.font * 0.3, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        let mut strip =
+            ui.new_child(egui::UiBuilder::new().max_rect(tools.shrink2(vec2(m.font * 0.3, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
         kit::scroll_strip(&mut strip, "pc-touch-tools", |ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             for slot in TOOLS {
@@ -354,7 +350,8 @@ fn phone_bar(app: &mut PhotocraftApp, ui: &mut Ui, touch: &Touch, layout: &mut L
             }
         });
         let panes = Rect::from_min_max(pos2(rect.left(), tools.bottom()), rect.max);
-        let mut row = ui.new_child(egui::UiBuilder::new().max_rect(panes.shrink2(vec2(m.font * 0.5, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        let mut row =
+            ui.new_child(egui::UiBuilder::new().max_rect(panes.shrink2(vec2(m.font * 0.5, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
         let selected = layout.pane.and_then(|p| PANES.iter().position(|(q, _)| *q == p));
         let segments: Vec<Segment<'_>> = PANES.iter().map(|(_, t)| Segment::text(photocraft_ui_egui::i18n::t(t))).collect();
         let width = row.available_width();
@@ -366,22 +363,29 @@ fn phone_bar(app: &mut PhotocraftApp, ui: &mut Ui, touch: &Touch, layout: &mut L
 
 /// A tablet's tool rail down the left side.
 fn tool_rail(app: &mut PhotocraftApp, ui: &mut Ui, touch: &Touch, m: &Metrics) {
-    egui::Panel::left("pc-touch-rail").exact_size(m.target + m.font * 0.8).resizable(false).show_separator_line(false).frame(egui::Frame::NONE).show(ui, |ui| {
-        let rect = ui.max_rect();
-        kit::gradient_rect(ui.painter(), rect, 0.0, m.skin.bar_top, m.skin.bar_bottom);
-        ui.painter().line_segment([rect.right_top() - vec2(0.5, 0.0), rect.right_bottom() - vec2(0.5, 0.0)], egui::Stroke::new(1.0, m.skin.bar_edge));
-        let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(m.font * 0.4, m.font * 0.3))).layout(egui::Layout::top_down(egui::Align::Center)));
-        egui::ScrollArea::vertical().id_salt("pc-touch-rail-scroll").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).auto_shrink([true, false]).show(&mut inner, |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            for slot in TOOLS {
-                tool_button(app, ui, m, touch, slot);
-            }
-        });
-    });
+    egui::Panel::left("pc-touch-rail").exact_size(m.target + m.font * 0.8).resizable(false).show_separator_line(false).frame(egui::Frame::NONE).show(
+        ui,
+        |ui| {
+            let rect = ui.max_rect();
+            kit::gradient_rect(ui.painter(), rect, 0.0, m.skin.bar_top, m.skin.bar_bottom);
+            ui.painter().line_segment([rect.right_top() - vec2(0.5, 0.0), rect.right_bottom() - vec2(0.5, 0.0)], egui::Stroke::new(1.0, m.skin.bar_edge));
+            let mut inner = ui
+                .new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(m.font * 0.4, m.font * 0.3))).layout(egui::Layout::top_down(egui::Align::Center)));
+            egui::ScrollArea::vertical()
+                .id_salt("pc-touch-rail-scroll")
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                .auto_shrink([true, false])
+                .show(&mut inner, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    for slot in TOOLS {
+                        tool_button(app, ui, m, touch, slot);
+                    }
+                });
+        },
+    );
 }
 
 fn pane_body(app: &mut PhotocraftApp, ui: &mut Ui, layout: &mut Layout, m: &Metrics, pane: Pane) {
-    let pro = photocraft_ui_egui::theme::Tokens::get(ui.ctx()).pro;
     match pane {
         Pane::Brush => brush_pane(app, ui, layout, m),
         Pane::Layers => desktop_panel(app, ui, Group::Layers, 0),
@@ -399,9 +403,9 @@ fn pane_body(app: &mut PhotocraftApp, ui: &mut Ui, layout: &mut Layout, m: &Metr
                 desktop_panel(app, ui, Group::Properties, 1);
                 kit::section(ui, m, "Apply to the layer");
                 let ctx = ui.ctx().clone();
-                let items = photocraft_ui_egui::menus::menu_items(app);
+                let items = photocraft_ui_egui::menus::menu_rows(app);
                 for id in ADJUSTMENTS {
-                    let Some(item) = items.iter().find(|it| it.id == *id) else { continue };
+                    let Some(item) = items.iter().find(|it| it.command.id == *id) else { continue };
                     let label = item.label.clone();
                     if item.enabled && kit::row(ui, m, &label, "", Some(Glyph::Chevron), false).clicked() {
                         run(app, &ctx, id);
@@ -410,7 +414,7 @@ fn pane_body(app: &mut PhotocraftApp, ui: &mut Ui, layout: &mut Layout, m: &Metr
             }
         }
         Pane::Color => {
-            let tab = Group::Color.tabs(pro).iter().position(|t| *t == "Color").unwrap_or(0);
+            let tab = 0;
             desktop_panel(app, ui, Group::Color, tab);
         }
         Pane::History => desktop_panel(app, ui, Group::History, 0),
@@ -430,11 +434,13 @@ fn desktop_panel(app: &mut PhotocraftApp, ui: &mut Ui, group: Group, tab: usize)
 
 /// The brush's size, opacity, flow and hardness as touch sliders, for the painting tools.
 fn brush_pane(app: &mut PhotocraftApp, ui: &mut Ui, layout: &mut Layout, m: &Metrics) {
-    let ctx = ui.ctx().clone();
     let tool = app.ui.tool;
     if !tool.is_brushlike() {
         ui.add_space(m.font * 0.5);
-        ui.label(format!("{} has no brush. Choose the Brush, Pencil, Eraser, Clone Stamp or a retouching tool to set its size here.", photocraft_ui_egui::i18n::t(tool.label())));
+        ui.label(format!(
+            "{} has no brush. Choose the Brush, Pencil, Eraser, Clone Stamp or a retouching tool to set its size here.",
+            photocraft_ui_egui::i18n::t(tool.label())
+        ));
         ui.add_space(m.font);
         brush_tool_row(app, ui, m);
         return;
@@ -462,7 +468,7 @@ fn brush_pane(app: &mut PhotocraftApp, ui: &mut Ui, layout: &mut Layout, m: &Met
             b.hardness = (hardness.round() / 100.0).clamp(0.0, 1.0);
         }
     }
-    photocraft_ui_egui::brush_panel::commit_gesture(app, &ctx, &before, &b);
+    photocraft_ui_egui::brush_panel::commit(app, &before, &b);
     kit::section(ui, m, "Color");
     let fg = color32(app.session.tools.brush.color);
     let bg = color32(app.session.tools.brush.background);

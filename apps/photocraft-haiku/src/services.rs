@@ -4,7 +4,7 @@ use crate::{host, print};
 use photocraft_codecs::{ChannelLayout, EncodeOptions, Image};
 use photocraft_doc::Document;
 use photocraft_format::RecoveryStore;
-use photocraft_ui_egui::{FileDialogAnswer, FileDialogReply, FileDialogRequest, Recoverable, Services, screen_picker};
+use photocraft_ui_egui::{Recoverable, Services};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -13,7 +13,6 @@ use std::sync::{Arc, Mutex};
 pub const SIGNATURE: &str = "application/x-vnd.storytold-PhotoCraft";
 /// `B_CAPS_LOCK` (`<InterfaceDefs.h>`).
 const B_CAPS_LOCK: u32 = 0x8;
-static PENDING: Mutex<Option<(i32, bool, bool, FileDialogReply)>> = Mutex::new(None);
 static NEXT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(1);
 pub fn config_dir() -> Option<PathBuf> {
     std::env::var_os("PHOTOCRAFT_CONFIG_DIR")
@@ -35,43 +34,6 @@ pub fn claim_document_types() {
 }
 pub fn clipboard_text() -> Option<String> {
     host::clipboard_get("text/plain").map(|v| String::from_utf8_lossy(&v).trim_end_matches('\0').to_string())
-}
-fn show_file_dialog(request: FileDialogRequest, _parent: Option<&photocraft_ui_egui::integration::Frame>, reply: FileDialogReply) {
-    let (mode, name, extensions) = match request {
-        FileDialogRequest::Open { multiple, initial_dir, extensions } => {
-            (if multiple { 3 } else { 0 }, initial_dir.unwrap_or_default(), extensions.unwrap_or_default())
-        }
-        FileDialogRequest::Folder { initial_dir } => (2, initial_dir.unwrap_or_default(), Vec::new()),
-        FileDialogRequest::Save { suggested } => (1, suggested, Vec::new()),
-    };
-    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    if let Ok(mut pending) = PENDING.lock() {
-        if pending.is_some() {
-            reply.send(Some(FileDialogAnswer::Unavailable("A file panel is already open".into())));
-            return;
-        }
-        *pending = Some((id, mode == 1, mode == 2, reply));
-        drop(pending);
-        host::file_panel(id, mode, &name, &extensions.iter().map(String::as_str).collect::<Vec<_>>(), "PhotoCraft");
-    }
-}
-pub fn answer(id: i32, picked: bool, text: &str) {
-    if let Ok(mut pending) = PENDING.lock()
-        && pending.as_ref().is_some_and(|p| p.0 == id)
-        && let Some((_, save, folder, reply)) = pending.take()
-    {
-        let paths: Vec<String> = text.lines().filter(|s| !s.is_empty()).map(str::to_owned).collect();
-        let answer = if !picked || paths.is_empty() {
-            None
-        } else if save {
-            paths.first().cloned().map(FileDialogAnswer::SaveTo)
-        } else if folder {
-            paths.first().cloned().map(FileDialogAnswer::FolderTo)
-        } else {
-            Some(FileDialogAnswer::Paths(paths))
-        };
-        reply.send(answer);
-    }
 }
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     photocraft_format::atomic_write(path, bytes).map_err(|e| e.to_string())?;
@@ -181,35 +143,46 @@ fn recovery_services(dir: Option<PathBuf>) -> Services {
         ..Default::default()
     }
 }
-pub fn native(automation: Option<photocraft_automation::AuthorizedWorkspace>) -> Services {
+pub fn native(automation: Option<photocraft_automation::AuthorizedWorkspace>, ctx: egui::Context) -> Services {
+    let wake = ctx.clone();
+    let (files, panels) = craft::dialogs::service::FileService::new(craft::host::Wake::new(move || wake.request_repaint()));
     let automation_read = automation.clone().map(|workspace| {
         Box::new(move |path: &str| {
-            let bytes = workspace.read(path).map_err(|error| error.to_string())?;
+            let (bytes, save_path) = workspace.read_with_save_path(path).map_err(photocraft_automation::AutomationError::into_engine_error)?;
             let name = Path::new(path).file_name().and_then(|name| name.to_str()).unwrap_or(path).to_string();
-            Ok((name, bytes))
+            Ok(photocraft_ui_egui::AutomationReadResult { name, bytes, save_path })
         }) as photocraft_ui_egui::AutomationReadFn
     });
     let automation_write = automation.clone().map(|workspace| {
-        Box::new(move |path: &str, bytes: &[u8]| workspace.write(path, bytes).map_err(|error| error.to_string())) as photocraft_ui_egui::AutomationWriteFn
+        Box::new(move |path: &str, bytes: &[u8]| workspace.write(path, bytes).map_err(photocraft_automation::AutomationError::into_engine_error))
+            as photocraft_ui_egui::AutomationWriteFn
     });
     let automation_open_pcraft = automation.clone().map(|workspace| {
         Box::new(move |path: &str| {
             let name = Path::new(path).file_name().and_then(|name| name.to_str()).unwrap_or(path).to_string();
-            let opened = crate::crash_guard::guard("Open", || workspace.open_pcraft(path).map_err(|e| e.to_string()))?;
+            let opened = crate::crash_guard::guard("Open", || Ok(workspace.open_pcraft(path)))
+                .map_err(photocraft_engine::EngineError::Other)?
+                .map_err(photocraft_automation::AutomationError::into_engine_error)?;
             Ok(opened.map(|doc| (name, doc)))
         }) as photocraft_ui_egui::AutomationOpenPcraftFn
     });
+    let locate = automation.clone().map(|workspace| {
+        Box::new(move |path: &str| workspace.location(path).map(|location| location.to_string_lossy().into_owned())) as photocraft_ui_egui::AutomationLocateFn
+    });
+    let replaces_file = automation
+        .clone()
+        .map(|workspace| Box::new(move |path: &str, source: &str| workspace.replaces_file(path, Path::new(source))) as photocraft_ui_egui::SameFileFn);
     let automation_save = automation.clone().map(|workspace| {
         std::sync::Arc::new(move |doc: &Document, path: &str, settings: &photocraft_ui_egui::ExportSettings, ctl: &photocraft_ui_egui::jobs_ui::SaveCtl| {
             save_through(doc, path, settings, ctl, |p, encoded, _| workspace.write_stream(p, &mut |w| encoded.write_to(w)).map_err(|e| e.to_string()))
-        }) as photocraft_ui_egui::SaveFileFn
+                .map_err(photocraft_engine::EngineError::Other)
+        }) as photocraft_ui_egui::AutomationSaveFn
     });
     let step: fn(&str, &serde_json::Value) -> photocraft_engine::Result<()> = photocraft_automation::workspace::authorize_desktop_engine_step;
     let automation_authorize = automation.is_some().then_some(step);
     let automation_command = automation.map(|_| {
-        Box::new(|id: &str, params: &serde_json::Value| {
-            photocraft_automation::workspace::authorize_desktop_engine_command(id, params).map_err(|error| error.to_string())
-        }) as photocraft_ui_egui::AutomationCommandFn
+        Box::new(|id: &str, params: &serde_json::Value| photocraft_automation::workspace::authorize_desktop_engine_step(id, params))
+            as photocraft_ui_egui::AutomationCommandFn
     });
     Services {
         import: Some(Box::new(|name: &str, bytes: &[u8], opts: &photocraft_io::ImportOptions| {
@@ -222,23 +195,22 @@ pub fn native(automation: Option<photocraft_automation::AuthorizedWorkspace>) ->
             crate::crash_guard::guard("Export", || photocraft_io::export(doc, path, &opts).map(|r| (r.bytes, r.warnings)).map_err(|e| e.to_string()))
         })),
         save_file: Some(Arc::new(save_file)),
-        file_dialog: Some(Box::new(show_file_dialog)),
+        files: Some(Arc::new(files)),
+        file_panels: Some(panels),
         write: Some(Box::new(|path: &str, bytes: &[u8]| write_atomic(Path::new(path), bytes))),
         file_stamp: Some(Box::new(|path: &str| {
             // Follows a symlink, as Save writes through it to the file it points at.
             let meta = std::fs::metadata(path).ok()?;
             Some(photocraft_ui_egui::FileStamp { len: meta.len(), modified: meta.modified().ok() })
         })),
+        automation_locate: locate,
+        automation_replaces_file: replaces_file,
         automation_read,
         automation_write,
         automation_open_pcraft,
         automation_save,
         automation_command,
         automation_authorize,
-        encode_png: Some(Box::new(|w, h, rgba| {
-            let img = Image::from_u8(w, h, ChannelLayout::Rgba, rgba.to_vec()).map_err(|e| e.to_string())?;
-            photocraft_codecs::encode(&img, photocraft_codecs::Format::Png, &EncodeOptions::default()).map_err(|e| e.to_string())
-        })),
         inbox: None,
         open_url: Some(Box::new(|url: &str| host::open_url(url).then_some(()).ok_or_else(|| "Could not open URL".into()))),
         clipboard_set_image: Some(Box::new(|w, h, px| {
@@ -269,11 +241,9 @@ pub fn native(automation: Option<photocraft_automation::AuthorizedWorkspace>) ->
             }
             Ok(Some(bytes))
         })),
-        // Smart Object › Edit Contents in another application. No VectorCraft or Illustrator
-        // exists for air/OS: Other application runs the chosen executable on a working copy.
+        // Edit a working copy in the installed VectorCraft or another selected application.
         open_external_svg: Some(Box::new(crate::external_svg::open)),
-        load_prefs: Some(Box::new(|| std::fs::read_to_string(prefs_file()?).ok())),
-        save_prefs: Some(Box::new(|text: &str| write_atomic(&prefs_file().ok_or("no config directory")?, text.as_bytes()))),
+        settings: Some(craft::settings::SettingsStore::open_with(photocraft_engine::prefs::store_options(config_dir().as_deref()))),
         append_text: Some(Box::new(|path: &str, text: &str| {
             use std::io::Write;
             let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).map_err(|e| e.to_string())?;
@@ -283,11 +253,8 @@ pub fn native(automation: Option<photocraft_automation::AuthorizedWorkspace>) ->
         beep: Some(host::beep),
         // Caps Lock on: the painting tools show their precise cursor.
         caps_lock: Some(Box::new(|| host::modifiers() & B_CAPS_LOCK != 0)),
-        // Appearance › Auto: the panel colour of the Appearance preferences, read at each frame
-        // (a change sends B_COLORS_UPDATED, which wakes the interface).
-        system_theme: Some(Box::new(|_| Some(if host::dark() { egui::Theme::Dark } else { egui::Theme::Light }))),
         read_displays: Some(Arc::new(|| Some(read_displays()))),
-        screen_pick: Some(Box::new(screen_pick)),
+        screen_capture: Some(Arc::new(move || Box::new(screen_pick(&ctx)))),
         // Native refs arrive through the host event queue.
         os_events: None,
         // Set by main, which starts loading the store before the window opens.
@@ -318,9 +285,29 @@ pub fn read_displays() -> std::sync::mpsc::Receiver<photocraft_ui_egui::monitor_
 
 /// The screen colour pick in progress: the answer's way back, and whether the interface stopped
 /// waiting for it.
+use craft::color_ui::ui::{CaptureResult, CaptureSource};
+use craft::platform::screen::{Capture, ScreenError};
+struct Pending {
+    receiver: std::sync::mpsc::Receiver<CaptureResult>,
+    cancelled: Arc<std::sync::atomic::AtomicBool>,
+}
+impl CaptureSource for Pending {
+    fn poll(&self) -> Option<CaptureResult> {
+        match self.receiver.try_recv() {
+            Ok(result) => Some(result),
+            Err(std::sync::mpsc::TryRecvError::Empty) => None,
+            Err(_) => Some(Err(ScreenError::Cancelled)),
+        }
+    }
+}
+impl Drop for Pending {
+    fn drop(&mut self) {
+        self.cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
 struct Pick {
     id: i32,
-    tx: std::sync::mpsc::Sender<Result<screen_picker::Capture, String>>,
+    tx: std::sync::mpsc::Sender<CaptureResult>,
     cancelled: Arc<std::sync::atomic::AtomicBool>,
     ctx: egui::Context,
 }
@@ -329,7 +316,7 @@ static PICK: Mutex<Option<Pick>> = Mutex::new(None);
 /// `Services::screen_pick`: the native picker (`PickerWindow` in host.cpp) over a snapshot of the
 /// whole screen. The interface's own picker shows its snapshots in viewports of their own, which
 /// this host embeds in the window; the native one covers every monitor and answers one colour.
-fn screen_pick(ctx: &egui::Context) -> screen_picker::Pending {
+fn screen_pick(ctx: &egui::Context) -> Pending {
     let (tx, rx) = std::sync::mpsc::channel();
     let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -339,9 +326,9 @@ fn screen_pick(ctx: &egui::Context) -> screen_picker::Pending {
             *pick = Some(Pick { id, tx, cancelled: cancelled.clone(), ctx: ctx.clone() });
         }
     } else {
-        let _ = tx.send(Err("The screen couldn't be read".into()));
+        let _ = tx.send(Err(ScreenError::Failed("The screen could not be read".into())));
     }
-    screen_picker::Pending { receiver: rx, cancelled }
+    Pending { receiver: rx, cancelled }
 }
 
 /// The picker's answer (a [`host::kind::SCREEN_PICK`] event): the pixel `rgb` (0xRRGGBB) at the
@@ -351,9 +338,9 @@ pub fn pick_answer(id: i32, picked: bool, rgb: u32, x: f32, y: f32) {
     let answer = if picked {
         let [_, r, g, b] = rgb.to_be_bytes();
         let profile = crate::displays::profile_at(&host::displays(), crate::displays::profiles_dir().as_deref(), f64::from(x), f64::from(y));
-        crate::displays::to_srgb([r, g, b], profile.as_deref()).map(|c| screen_picker::Capture::Color(Some(c)))
+        crate::displays::to_srgb([r, g, b], profile.as_deref()).map(Capture::Color).map_err(ScreenError::Failed)
     } else {
-        Ok(screen_picker::Capture::Color(None))
+        Err(ScreenError::Cancelled)
     };
     let _ = pick.tx.send(answer);
     pick.ctx.request_repaint();

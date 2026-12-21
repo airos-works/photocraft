@@ -17,7 +17,9 @@
 //! written once the file is attached. Writing never panics: a file that can't be created or
 //! written leaves standard error as the only sink.
 
-use std::fs::{File, OpenOptions, TryLockError};
+use std::fs::{File, OpenOptions};
+#[cfg(not(target_os = "haiku"))]
+use std::fs::TryLockError;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError};
@@ -153,10 +155,35 @@ fn instance_pid(name: &str) -> Option<u32> {
     digits.parse().ok()
 }
 
-fn open_lock(path: &Path) -> std::io::Result<File> {
-    OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path)
+fn open_lock(path: &Path, create: bool) -> std::io::Result<File> {
+    let file = OpenOptions::new().read(true).write(true).create(create).truncate(false).open(path)?;
+    // Haiku permits opening a directory read/write. It cannot identify the owner of a log.
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a regular lock file"));
+    }
+    Ok(file)
 }
 
+// Rust's File locking APIs return Unsupported on Haiku. Use the system's descriptor locks
+// for both ownership and rotation so a second launch never rotates a live log.
+#[cfg(target_os = "haiku")]
+fn try_hold(file: &File) -> std::io::Result<bool> {
+    use rustix::fs::{FlockOperation, flock};
+    match flock(file, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Ok(true),
+        Err(rustix::io::Errno::WOULDBLOCK) => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn hold(file: &File) -> std::io::Result<()> {
+    #[cfg(target_os = "haiku")]
+    return rustix::fs::flock(file, rustix::fs::FlockOperation::LockExclusive).map_err(Into::into);
+    #[cfg(not(target_os = "haiku"))]
+    file.lock()
+}
+
+#[cfg(not(target_os = "haiku"))]
 /// Take `file`'s lock without waiting: `Ok(true)` holds it, `Ok(false)` when another process holds it.
 fn try_hold(file: &File) -> std::io::Result<bool> {
     match file.try_lock() {
@@ -177,7 +204,7 @@ fn try_hold(file: &File) -> std::io::Result<bool> {
 pub fn rotate(dir: &Path) -> std::io::Result<LogFile> {
     std::fs::create_dir_all(dir)?;
     // Waits only for another start's few file operations; without locking support, go on.
-    let guard = open_lock(&dir.join(ROTATE_LOCK)).ok().filter(|g| g.lock().is_ok());
+    let guard = open_lock(&dir.join(ROTATE_LOCK), true).ok().filter(|g| hold(g).is_ok());
     let log = rotate_locked(dir);
     drop(guard);
     log
@@ -185,11 +212,11 @@ pub fn rotate(dir: &Path) -> std::io::Result<LogFile> {
 
 fn rotate_locked(dir: &Path) -> std::io::Result<LogFile> {
     prune_instance_logs(dir);
-    let owner = open_lock(&dir.join(OWNER_LOCK))?;
+    let owner = open_lock(&dir.join(OWNER_LOCK), true)?;
     let state = try_hold(&owner);
     if let Ok(false) = state {
         let pid = std::process::id();
-        let lock = open_lock(&instance_lock(dir, pid))?;
+        let lock = open_lock(&instance_lock(dir, pid), true)?;
         let held = try_hold(&lock).unwrap_or(false);
         let path = instance_log(dir, pid);
         let file = File::create(&path)?;
@@ -217,9 +244,9 @@ fn prune_instance_logs(dir: &Path) {
     for entry in entries.flatten() {
         let Some(pid) = entry.file_name().to_str().and_then(instance_pid) else { continue };
         // A missing lock file means nobody holds it; an unknown lock state counts as running.
-        let running = match OpenOptions::new().read(true).write(true).open(instance_lock(dir, pid)) {
+        let running = match open_lock(&instance_lock(dir, pid), false) {
             Ok(lock) => !try_hold(&lock).unwrap_or(false),
-            Err(_) => false,
+            Err(e) => e.kind() != std::io::ErrorKind::NotFound,
         };
         if !running {
             let modified = entry.metadata().and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
@@ -244,6 +271,17 @@ pub struct LogFile {
 /// One formatted log line: `<timestamp> <LEVEL> [<thread>] <target>: <message>\n`.
 pub fn format_line(ts: &str, level: log::Level, thread: &str, target: &str, message: &str) -> String {
     let message = message.strip_suffix('\n').unwrap_or(message);
+    // A message cannot forge a record or inject terminal controls: continuation lines are
+    // indented (a record starts with a timestamp) and other control characters are escaped.
+    let message: String = message
+        .chars()
+        .flat_map(|c| match c {
+            '\n' => "\n    ".chars().collect::<Vec<_>>(),
+            '\r' => vec!['\\', 'r'],
+            c if c.is_control() && c != '\t' => c.escape_default().collect(),
+            c => vec![c],
+        })
+        .collect();
     format!("{ts} {level:<5} [{thread}] {target}: {message}\n")
 }
 
@@ -529,7 +567,16 @@ mod tests {
         std::fs::write(&live, "live").expect("write");
         File::options().write(true).open(&live).expect("open").set_modified(now - Duration::from_secs(900)).expect("mtime");
         let held = File::create(instance_lock(&dir, 5)).expect("lock file");
-        held.try_lock().expect("hold");
+        assert!(try_hold(&held).expect("hold"));
+
+        // An older log whose lock cannot be opened has an unknown owner, so keep it too.
+        let unknown = instance_log(&dir, 6);
+        std::fs::write(&unknown, "unknown owner").expect("write");
+        File::options().write(true).open(&unknown).expect("open").set_modified(now - Duration::from_secs(1000)).expect("mtime");
+        let unknown_lock = instance_lock(&dir, 6);
+        std::fs::create_dir(&unknown_lock).expect("unusable lock path");
+        let error = open_lock(&unknown_lock, false).expect_err("a directory is not a lock file");
+        assert_ne!(error.kind(), std::io::ErrorKind::NotFound);
 
         let second = rotate(&dir).expect("second start");
         assert_eq!(second.path, instance_log(&dir, std::process::id()));
@@ -538,6 +585,8 @@ mod tests {
         assert!(!instance_log(&dir, 2).exists() && !instance_log(&dir, 1).exists());
         assert!(!instance_lock(&dir, 2).exists());
         assert_eq!(read(&live), "live");
+        assert_eq!(read(&unknown), "unknown owner");
+        assert!(unknown_lock.is_dir());
         drop((first, second, held));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -560,8 +609,10 @@ mod tests {
             format_line("2026-10-08T07:59:17.728Z", log::Level::Warn, "main", "photocraft::gpu_startup", "GPU startup marker: denied"),
             "2026-10-08T07:59:17.728Z WARN  [main] photocraft::gpu_startup: GPU startup marker: denied\n"
         );
-        // A multi-line message (a panic with a backtrace) keeps its lines; the record still ends in one newline.
-        assert!(format_line("t", log::Level::Error, "w", "x", "a\nb\n").ends_with("x: a\nb\n"));
+        // A multi-line message (a panic with a backtrace) keeps its lines, indented; the record still ends in one newline.
+        assert!(format_line("t", log::Level::Error, "w", "x", "a\nb\n").ends_with("x: a\n    b\n"));
+        let forged = format_line("t", log::Level::Error, "w", "x", "a\r\n2026 INFO forged\x1b[2J");
+        assert!(forged.lines().all(|l| !l.starts_with("2026")) && !forged.contains('\x1b') && !forged.contains('\r'));
     }
 
     #[test]
