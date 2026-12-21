@@ -7,8 +7,9 @@
 //!   Settings, Language, Appearance, Hide and Quit. A Haiku app has no app menu, so they go back
 //!   where Haiku apps keep them: About at the end of Help, Settings (Edit › Preferences' pages) at
 //!   the end of Edit, Language and Appearance at the end of Window, Quit at the end of File.
-//!   AppKit's own items (Services, Hide Others, Show All, Bring All to Front) are dropped;
-//!   Minimize, Zoom and Close Window are the window's own.
+//!   AppKit's own items (Services, Hide, Hide Others, Show All, Bring All to Front) are dropped;
+//!   Minimize and Zoom are the window's own. Help › Check for Updates goes too: SoftwareUpdater
+//!   updates the package.
 //! - **Keys stay with the interface**, as upstream's contract asks: the window hands every
 //!   Command key to the canvas view before `BWindow` looks for a menu shortcut (`DispatchMessage`
 //!   in host.cpp), so the menus only show the shortcuts. Those with Command (`Cmd+…`) and one
@@ -23,13 +24,19 @@ use std::cell::RefCell;
 use std::fmt::Write as _;
 use std::rc::Rc;
 
-use photocraft_ui_egui::native_menu::{self, Backend, Chord, Event, ItemRole, Menu, MenuBar, MenuRole, Node, Standard};
+use craft::menu::{self as native_menu, Backend, Event, Item, Menu, MenuBar, MenuRole, Node, Standard};
 
 /// `B_SHIFT_KEY`, `B_COMMAND_KEY`, `B_CONTROL_KEY`, `B_OPTION_KEY` (`<InterfaceDefs.h>`).
 const SHIFT: u32 = 0x1;
 const COMMAND: u32 = 0x2;
 const CONTROL: u32 = 0x4;
 const OPTION: u32 = 0x40;
+
+/// Commands the Haiku bar leaves out (see the module docs).
+const LEFT_OUT: &[&str] = &["craft-menu.hide", "craft-menu.hide-others", "help.checkForUpdates"];
+/// The app menu's items that go back to the menus Haiku apps keep them in.
+const ABOUT: &str = "help.about";
+const QUIT: &str = "file.exit";
 
 /// Where the bar goes: the host in the app, a recorder in tests.
 pub trait Sink {
@@ -52,24 +59,16 @@ impl Sink for HostSink {
     }
 }
 
-/// One item of the bar, by its index in the spec.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Entry {
-    command: String,
-    label: String,
-    enabled: bool,
-    checked: Option<bool>,
-}
-
 /// Clicks reported by the window ([`crate::host::kind::MENU`]), by item index.
 pub type Clicks = Rc<RefCell<Vec<i32>>>;
 
 pub struct HaikuMenu<S: Sink> {
     sink: S,
     clicks: Clicks,
-    /// Upstream's structure and Window-menu keys of the bar last built.
-    built: Option<(u64, u64)>,
-    entries: Vec<Entry>,
+    /// Upstream's structure key of the bar last built.
+    built: Option<u64>,
+    /// The bar's items by index, as last sent.
+    entries: Vec<Item>,
 }
 
 impl<S: Sink> HaikuMenu<S> {
@@ -78,30 +77,33 @@ impl<S: Sink> HaikuMenu<S> {
     }
 }
 
+/// Two items are the same entry of the bar when they run the same command with the same params.
+fn same_entry(a: &Item, b: &Item) -> bool {
+    a.command == b.command
+}
+
 impl<S: Sink> Backend for HaikuMenu<S> {
+    fn attach(&mut self, _dispatch: craft::menu::Dispatch) {}
     fn sync(&mut self, bar: &MenuBar) {
-        let keys = (native_menu::structure_key(bar), native_menu::window_key(bar));
+        let key = native_menu::structure_key(bar);
         let bar = haiku_layout(bar);
-        if self.built != Some(keys) {
+        if self.built != Some(key) {
             let (spec, entries) = spec(&bar);
             self.sink.build(&spec);
             self.entries = entries;
-            self.built = Some(keys);
+            self.built = Some(key);
             // Clicks on the old bar's items no longer mean anything.
             self.clicks.borrow_mut().clear();
             return;
         }
         let mut changes = String::new();
-        let items = bar.items();
-        for (i, (e, it)) in self.entries.iter_mut().zip(items).enumerate() {
-            if e.command != it.id {
+        for (i, (e, it)) in self.entries.iter_mut().zip(bar.items()).enumerate() {
+            if !same_entry(e, it) {
                 continue;
             }
-            if e.label != it.label || e.enabled != it.enabled || e.checked != it.checked {
-                let _ = writeln!(changes, "{i}\t{}\t{}\t{}", field(&it.label), i32::from(it.enabled), checked(it.checked));
-                e.label.clone_from(&it.label);
-                e.enabled = it.enabled;
-                e.checked = it.checked;
+            if e.label != it.label || e.enabled != it.enabled || e.kind.checked() != it.kind.checked() {
+                let _ = writeln!(changes, "{i}\t{}\t{}\t{}", field(&it.label), i32::from(it.enabled), checked(it.kind.checked()));
+                e.clone_from(it);
             }
         }
         if !changes.is_empty() {
@@ -115,27 +117,38 @@ impl<S: Sink> Backend for HaikuMenu<S> {
     }
 }
 
+fn runs(n: &Node, command: &str) -> bool {
+    matches!(n, Node::Item(it) if it.command.id == command)
+}
+
 /// Upstream's Mac menu bar laid out the Haiku way (see the module docs).
 pub fn haiku_layout(bar: &MenuBar) -> MenuBar {
     let mut menus = bar.menus.clone();
     if let Some(app) = menus.iter().position(|m| m.role == MenuRole::App).map(|i| menus.remove(i)) {
         let (mut about, mut settings, mut window, mut quit) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        // The app menu's submenus are Settings, then Language and Appearance (`mac_layout`).
+        let mut submenus = 0;
         for n in app.children {
-            let role = match &n {
-                Node::Item(it) => it.role,
-                Node::Submenu { role, .. } => *role,
-                _ => None,
-            };
-            match role {
-                Some(ItemRole::About) => about.push(n),
-                Some(ItemRole::Settings) => settings.push(n),
-                Some(ItemRole::Language | ItemRole::Appearance) => window.push(n),
-                Some(ItemRole::Quit) => quit.push(n),
+            match &n {
+                _ if runs(&n, ABOUT) => about.push(n),
+                Node::Item(it) if it.command.id == QUIT => {
+                    // "Quit PhotoCraft", as Haiku apps call it too.
+                    quit.push(n);
+                }
+                Node::Submenu { .. } => {
+                    if submenus == 0 {
+                        settings.push(n);
+                    } else {
+                        window.push(n);
+                    }
+                    submenus += 1;
+                }
                 _ => {}
             }
         }
         // The titles are translated: File and Edit are the first two plain menus.
-        let normal: Vec<usize> = menus.iter().enumerate().filter(|(_, m)| m.role == MenuRole::Normal).map(|(i, _)| i).collect();
+        let normal: Vec<usize> =
+            menus.iter().enumerate().filter(|(_, m)| matches!(m.role, MenuRole::File | MenuRole::Edit | MenuRole::Other)).map(|(i, _)| i).collect();
         let role = |r: MenuRole| menus.iter().position(|m| m.role == r);
         let places = [(normal.get(1).copied(), settings), (role(MenuRole::Window), window), (role(MenuRole::Help), about), (normal.first().copied(), quit)];
         for (at, nodes) in places {
@@ -151,23 +164,25 @@ pub fn haiku_layout(bar: &MenuBar) -> MenuBar {
         m.children = tidy(haiku_nodes(std::mem::take(&mut m.children)));
     }
     menus.retain(|m| !m.children.is_empty());
-    MenuBar { menus }
+    MenuBar::new(menus)
 }
 
-/// AppKit's own items go; the window's (Minimize, Zoom, Close Window) stay.
+/// AppKit's own items go; Zoom stays (the window's own).
 fn haiku_nodes(nodes: Vec<Node>) -> Vec<Node> {
     nodes
         .into_iter()
-        .filter_map(|n| match n {
-            Node::Standard(Standard::Services | Standard::HideOthers | Standard::ShowAll | Standard::BringAllToFront) => None,
-            Node::Item(it) if it.id == native_menu::HIDE => None,
-            Node::Submenu { label, children, role } => Some(Node::Submenu { label, children: tidy(haiku_nodes(children)), role }),
-            other => Some(other),
+        .filter_map(|mut n| {
+            match &mut n {
+                Node::Standard { kind: Standard::Services | Standard::ShowAll | Standard::BringAllToFront, .. } => return None,
+                Node::Item(it) if LEFT_OUT.contains(&it.command.id.as_str()) => return None,
+                Node::Submenu { children, .. } => *children = tidy(haiku_nodes(std::mem::take(children))),
+                _ => {}
+            }
+            Some(n)
         })
         .collect()
 }
 
-/// No separators at either end of a menu, or two in a row.
 fn tidy(nodes: Vec<Node>) -> Vec<Node> {
     let mut out: Vec<Node> = Vec::with_capacity(nodes.len());
     for n in nodes {
@@ -191,12 +206,16 @@ fn checked(c: Option<bool>) -> i32 {
     c.map_or(-1, i32::from)
 }
 
-/// A shortcut as the menu shows it: a character and modifiers `BMenuItem` draws (Command
-/// shortcuts with one character), or text.
+/// A shortcut as the menu shows it (`Cmd+Shift+Z`, as the registry writes it): a character and
+/// modifiers `BMenuItem` draws (Command shortcuts with one character), or text.
 pub fn shortcut(s: &str) -> (u8, u32, String) {
-    let Some(c) = Chord::parse(s) else { return (0, 0, String::new()) };
-    if c.cmd {
-        let ch = match c.key.as_str() {
+    let parts: Vec<&str> = s.split('+').collect();
+    let Some((key, mods)) = parts.split_last() else { return (0, 0, String::new()) };
+    // A shortcut whose key is the plus sign ("Cmd++") splits into an empty last part.
+    let key = if key.is_empty() && s.ends_with("++") { "+" } else { key };
+    let has = |m: &str| mods.iter().any(|x| x.eq_ignore_ascii_case(m));
+    if has("Cmd") {
+        let ch = match key {
             k if k.len() == 1 && k.is_ascii() && !k.chars().all(char::is_whitespace) => k.as_bytes()[0].to_ascii_uppercase(),
             "Delete" => 0x7f,
             "Backspace" => 0x08,
@@ -206,40 +225,44 @@ pub fn shortcut(s: &str) -> (u8, u32, String) {
             _ => 0,
         };
         if ch != 0 {
-            let mut mods = COMMAND;
-            for (on, bit) in [(c.ctrl, CONTROL), (c.alt, OPTION), (c.shift, SHIFT)] {
+            let mut bits = COMMAND;
+            for (on, bit) in [(has("Ctrl"), CONTROL), (has("Alt"), OPTION), (has("Shift"), SHIFT)] {
                 if on {
-                    mods |= bit;
+                    bits |= bit;
                 }
             }
-            return (ch, mods, String::new());
+            return (ch, bits, String::new());
         }
     }
-    (0, 0, photocraft_ui_egui::shortcuts::pretty(&c.portable()))
+    (0, 0, s.replace("Cmd+", "Ctrl+"))
 }
 
 /// The host's spec of `bar` (`BuildMenuBar` in host.cpp), and its items by index.
-pub fn spec(bar: &MenuBar) -> (String, Vec<Entry>) {
-    fn walk(out: &mut String, entries: &mut Vec<Entry>, nodes: &[Node]) {
+pub fn spec(bar: &MenuBar) -> (String, Vec<Item>) {
+    fn walk(out: &mut String, entries: &mut Vec<Item>, nodes: &[Node]) {
         for n in nodes {
             match n {
                 Node::Separator => out.push_str("-\n"),
+                Node::Heading(label) => {
+                    let _ = writeln!(out, "I\t-1\t{}\t0\t0\t\t0\t-1", field(label));
+                }
                 Node::Submenu { label, children, .. } => {
                     let _ = writeln!(out, "S\t{}", field(label));
                     walk(out, entries, children);
                     out.push_str("E\n");
                 }
-                Node::Standard(s) => {
-                    let (kind, label) = match s {
-                        Standard::Minimize => ("min", "Minimize"),
-                        Standard::Zoom => ("zoom", "Zoom"),
-                        Standard::CloseWindow => ("close", "Close Window"),
-                        _ => continue,
-                    };
-                    let _ = writeln!(out, "W\t{kind}\t{}", field(photocraft_ui_egui::i18n::t(label)));
+                Node::Standard { kind: Standard::Zoom, .. } => {
+                    let _ = writeln!(out, "W\tzoom\t{}", field(photocraft_ui_egui::i18n::t("Zoom")));
                 }
+                Node::Standard { kind: Standard::Minimize, .. } => {
+                    let _ = writeln!(out, "W\tminimize\t{}", field(photocraft_ui_egui::i18n::t("Minimize")));
+                }
+                Node::Standard { kind: Standard::CloseWindow, .. } => {
+                    let _ = writeln!(out, "W\tclose\t{}", field(photocraft_ui_egui::i18n::t("Close Window")));
+                }
+                Node::Standard { .. } => {}
                 Node::Item(it) => {
-                    let (ch, mods, text) = it.shortcut.as_deref().map(shortcut).unwrap_or_default();
+                    let (ch, mods, text) = it.shortcut.map(|c| shortcut(&c.portable().replace("Primary", "Cmd"))).unwrap_or_default();
                     let _ = writeln!(
                         out,
                         "I\t{}\t{}\t{ch}\t{mods}\t{}\t{}\t{}",
@@ -247,10 +270,11 @@ pub fn spec(bar: &MenuBar) -> (String, Vec<Entry>) {
                         field(&it.label),
                         field(&text),
                         i32::from(it.enabled),
-                        checked(it.checked)
+                        checked(it.kind.checked())
                     );
-                    entries.push(Entry { command: it.id.clone(), label: it.label.clone(), enabled: it.enabled, checked: it.checked });
+                    entries.push(it.clone());
                 }
+                _ => {}
             }
         }
     }
@@ -267,44 +291,54 @@ pub fn spec(bar: &MenuBar) -> (String, Vec<Entry>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use photocraft_ui_egui::native_menu::Item;
+    use craft::menu::ItemRole;
 
     fn item(id: &str, label: &str, shortcut: Option<&str>, role: Option<ItemRole>) -> Node {
-        Node::Item(Item { id: id.into(), label: label.into(), shortcut: shortcut.map(Into::into), enabled: true, checked: None, role })
+        let mut it = Item::new(id, label);
+        it.role = role;
+        it.shortcut = shortcut.and_then(craft::keymap::Chord::parse);
+        Node::Item(it)
     }
 
     fn mac_bar() -> MenuBar {
-        let menu = |title: &str, role, children| Menu { title: title.into(), role, children };
-        MenuBar {
-            menus: vec![
-                menu(
-                    "PhotoCraft",
-                    MenuRole::App,
-                    vec![
-                        item("help.about", "About PhotoCraft", None, Some(ItemRole::About)),
-                        Node::Separator,
-                        Node::Submenu { label: "Settings".into(), children: vec![item("prefs.general", "General…", Some("Cmd+K"), None)], role: Some(ItemRole::Settings) },
-                        Node::Submenu { label: "Language".into(), children: vec![], role: Some(ItemRole::Language) },
-                        Node::Separator,
-                        Node::Standard(Standard::Services),
-                        Node::Separator,
-                        item(native_menu::HIDE, "Hide PhotoCraft", Some("Cmd+H"), Some(ItemRole::Hide)),
-                        Node::Standard(Standard::HideOthers),
-                        Node::Standard(Standard::ShowAll),
-                        Node::Separator,
-                        item("file.exit", "Quit PhotoCraft", Some("Cmd+Q"), Some(ItemRole::Quit)),
-                    ],
-                ),
-                menu("File", MenuRole::Normal, vec![item("file.new", "New…", Some("Cmd+N"), None), Node::Separator, Node::Standard(Standard::CloseWindow)]),
-                menu("Edit", MenuRole::Normal, vec![item("edit.undo", "Undo", Some("Cmd+Z"), None)]),
-                menu(
-                    "Window",
-                    MenuRole::Window,
-                    vec![Node::Standard(Standard::Minimize), Node::Standard(Standard::Zoom), Node::Separator, Node::Standard(Standard::BringAllToFront)],
-                ),
-                menu("Help", MenuRole::Help, vec![item("help.docs", "Help", Some("F1"), None)]),
-            ],
-        }
+        let menu = |title: &str, role, children| Menu::new(title, children).role(role);
+        MenuBar::new(vec![
+            menu(
+                "PhotoCraft",
+                MenuRole::App,
+                vec![
+                    item("help.about", "About PhotoCraft", None, Some(ItemRole::About)),
+                    Node::Separator,
+                    Node::submenu("Settings", vec![item("prefs.general", "General…", Some("Cmd+K"), None)]),
+                    Node::submenu("Language", vec![]),
+                    Node::Separator,
+                    Node::standard(Standard::Services, "Services"),
+                    Node::Separator,
+                    item("craft-menu.hide", "Hide PhotoCraft", Some("Cmd+H"), Some(ItemRole::Hide)),
+                    Node::standard(Standard::HideOthers, "HideOthers"),
+                    Node::standard(Standard::ShowAll, "ShowAll"),
+                    Node::Separator,
+                    item("file.exit", "Quit PhotoCraft", Some("Cmd+Q"), Some(ItemRole::Quit)),
+                ],
+            ),
+            menu(
+                "File",
+                MenuRole::Other,
+                vec![item("file.new", "New…", Some("Cmd+N"), None), Node::Separator, Node::standard(Standard::CloseWindow, "CloseWindow")],
+            ),
+            menu("Edit", MenuRole::Other, vec![item("edit.undo", "Undo", Some("Cmd+Z"), None)]),
+            menu(
+                "Window",
+                MenuRole::Window,
+                vec![
+                    Node::standard(Standard::Minimize, "Minimize"),
+                    Node::standard(Standard::Zoom, "Zoom"),
+                    Node::Separator,
+                    Node::standard(Standard::BringAllToFront, "BringAllToFront"),
+                ],
+            ),
+            menu("Help", MenuRole::Help, vec![item("help.docs", "Help", Some("F1"), None)]),
+        ])
     }
 
     #[test]
@@ -317,10 +351,11 @@ mod tests {
             m.children
                 .iter()
                 .map(|n| match n {
-                    Node::Item(it) => it.id.clone(),
+                    Node::Item(it) => it.command.id.clone(),
                     Node::Submenu { label, .. } => format!("[{label}]"),
                     Node::Separator => "-".into(),
-                    Node::Standard(s) => format!("{s:?}"),
+                    Node::Standard { kind: s, .. } => format!("{s:?}"),
+                    _ => String::new(),
                 })
                 .collect()
         };
@@ -329,7 +364,7 @@ mod tests {
         // Bring All to Front is AppKit's; the empty Language menu is still a submenu.
         assert_eq!(ids("Window"), ["Minimize", "Zoom", "-", "[Language]"]);
         assert_eq!(ids("Help"), ["help.docs", "-", "help.about"]);
-        assert!(bar.find(native_menu::HIDE).is_none());
+        assert!(bar.find(&craft::menu::CommandRef::new("craft-menu.hide")).is_none());
     }
 
     #[test]
@@ -380,7 +415,7 @@ mod tests {
         menu.sync(&bar);
         assert_eq!(log.borrow().last().cloned(), Some((false, "2\tUndo Brush\t0\t-1\n".into())));
         clicks.borrow_mut().extend([1, 99, 2]);
-        assert_eq!(menu.drain(), [Event::Click("file.exit".into()), Event::Click("edit.undo".into())]);
+        assert_eq!(menu.drain(), [Event::Click(craft::menu::CommandRef::new("file.exit")), Event::Click(craft::menu::CommandRef::new("edit.undo"))]);
         // A new item rebuilds the bar.
         bar.menus[1].children.push(item("file.open", "Open…", Some("Cmd+O"), None));
         menu.sync(&bar);

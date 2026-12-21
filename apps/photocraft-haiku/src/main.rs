@@ -4,14 +4,11 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![cfg_attr(not(target_os = "haiku"), allow(dead_code))]
 #[cfg(target_os = "haiku")]
-#[path = "../../photocraft/src/control_server.rs"]
-mod control_server;
-#[cfg(target_os = "haiku")]
 #[path = "../../photocraft/src/crash_guard.rs"]
 mod crash_guard;
 mod damage;
-mod texture_fit;
 mod displays;
+mod texture_fit;
 // Smart Object › Edit Contents in another application (an SVG editor such as Inkscape, chosen
 // with Other application): the desktop app's session, which launches it and watches its saves.
 #[cfg(target_os = "haiku")]
@@ -154,18 +151,23 @@ fn native_main() -> Result<(), String> {
         .spawn(move || {
             let result = crash_guard::guard("Interface", || {
                 let ctx = egui::Context::default();
-                let mut services = services::native(automation);
+                let mut services = services::native(automation, ctx.clone());
                 services.preset_store = services::config_dir().map(|d| photocraft_engine::preset_store::open_dir_async(d.join("Presets")));
+                use photocraft_engine::print_cmds::PrintExt;
                 let mut session = photocraft_engine::Session::new();
                 // File › Print: the print server's printers, and jobs through the print kit.
-                session.print_spooler = Some(services::print_spooler());
-                session.printer_source = Some(services::printer_source());
-                let mut app = PhotocraftApp::new(session, services);
-                app.custom_titlebar = false;
-                app.integrated_titlebar = false;
+                *session.print_spooler_mut() = Some(services::print_spooler());
+                *session.printer_source_mut() = Some(services::printer_source());
+                let decision =
+                    craft::window::policy::decide_for(craft::window::Prefix::new("PHOTOCRAFT"), craft::host::target::Backend::from_env(), Default::default());
+                PhotocraftApp::setup_window(&ctx, Default::default(), decision, services::config_dir().as_deref());
+                let mut app = PhotocraftApp::with_context(ctx.clone(), session, services);
                 app.background_jobs = true;
                 if let (Some(listener), Some(token)) = (control, token) {
-                    app = app.with_control(control_server::start(listener, token, ctx.clone()));
+                    let host = craft::ui::runtime::windows::WindowHost::of(&ctx);
+                    let (requests, server) = craft::automation::server::serve(listener, token, host).map_err(|e| e.to_string())?;
+                    app = app.with_control(requests);
+                    app.services.agent_link = Some(craft::automation::agents::AgentLink::from_launch(server));
                 }
                 for path in files {
                     if let Err(e) = app.open_path(&path) {

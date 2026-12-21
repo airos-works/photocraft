@@ -4,13 +4,22 @@
 //! file so merges from upstream stay easy.
 
 use crate::PhotocraftApp;
-use crate::dock::Group;
+#[derive(Clone, Copy)]
+pub enum Group { Layers, Properties, Color, History, Brushes }
 use crate::state::Tool;
 
 /// One tab of a dock panel group (Layers | Channels | Paths, Properties | Adjustments, …),
 /// drawn into `ui` as the dock draws it.
 pub fn dock_panel(app: &mut PhotocraftApp, ui: &mut egui::Ui, group: Group, tab: usize) {
-    crate::panels::dock_body(app, ui, group, tab);
+    let id = match group {
+        Group::Layers => "layers",
+        Group::Properties if tab == 1 => "adjustments",
+        Group::Properties => "properties",
+        Group::Color => "color",
+        Group::History => "history",
+        Group::Brushes => "brushes",
+    };
+    if let Some(panel) = crate::panels::registry::entry(id) { (panel.body)(app, ui); }
 }
 
 /// Chooses `tool` as a click on its toolbar button does (with its remembered options).

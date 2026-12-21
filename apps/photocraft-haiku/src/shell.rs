@@ -19,7 +19,7 @@ use crate::viewports::{Viewports, WindowInput};
 const LOG: &str = "photocraft_haiku";
 
 pub struct Shell {
-    pub app: PhotocraftApp,
+    pub app: Box<PhotocraftApp>,
     ctx: egui::Context,
     viewports: Viewports<Haiku>,
     /// The main window (the root viewport's), with the menu bar.
@@ -36,7 +36,7 @@ pub struct Shell {
     /// Native menu clicks for its backend (`native_menu.rs`).
     menu_clicks: crate::native_menu::Clicks,
     /// Set by `Services::quit` once leaving is settled.
-    quit_asked: Rc<Cell<bool>>,
+
     /// [`Self::dev`] for `Services::cursor_pos`.
     dev_shared: Rc<Cell<f32>>,
     /// Where files were dropped on the main window (logical pixels), for `Services::cursor_pos`
@@ -71,7 +71,7 @@ fn frame_interval(env: Option<&str>, refresh_hz: f32) -> Duration {
 
 impl Shell {
     /// The shell around `app`, whose main window (the root viewport's) is native window `root`.
-    pub fn new(mut app: PhotocraftApp, ctx: egui::Context, root: i32, ui_scale: f32) -> Result<Self, String> {
+    pub fn new(mut app: Box<PhotocraftApp>, ctx: egui::Context, root: i32, ui_scale: f32) -> Result<Self, String> {
         let mode = std::env::var("PHOTOCRAFT_RENDERER").unwrap_or_else(|_| {
             if app.session.prefs().performance.effective_rendering_mode() == photocraft_engine::prefs::RenderingMode::Cpu { "cpu" } else { "auto" }.into()
         });
@@ -124,16 +124,10 @@ impl Shell {
             let k = d.get() / ctx.pixels_per_point();
             Some(pos2(x * k, y * k))
         }));
-        let quit_asked: Rc<Cell<bool>> = Rc::default();
-        let asked = quit_asked.clone();
-        app.services.quit = Some(Box::new(move || {
-            asked.set(true);
-            host::wake();
-        }));
         let menu_clicks = crate::native_menu::Clicks::default();
         if std::env::var("PHOTOCRAFT_NATIVE_MENU").as_deref() != Ok("0") {
             let backend = crate::native_menu::HaikuMenu::new(crate::native_menu::HostSink, menu_clicks.clone());
-            app.services.native_menu = Some(photocraft_ui_egui::native_menu::NativeMenu::new(Box::new(backend)));
+            app.services.native_menu = Some(craft::menu::NativeMenu::new(Box::new(backend)));
         }
         // The monitor profiles, read before the first frame if that's quick (as the desktop app
         // does), else applied when they arrive.
@@ -154,7 +148,7 @@ impl Shell {
             dev_checked: Instant::now(),
             quit: false,
             menu_clicks,
-            quit_asked,
+
             dev_shared,
             drop_at,
             pen: false,
@@ -280,10 +274,6 @@ impl Shell {
                     services::pick_answer(ev.id, ev.x != 0.0, ev.buttons as u32, ev.dx, ev.dy);
                     self.viewports.request(ViewportId::ROOT, Duration::ZERO);
                 }
-                kind::DIALOG_ANSWER => {
-                    services::answer(ev.id, ev.x != 0.0, &text);
-                    self.viewports.request(ViewportId::ROOT, Duration::ZERO);
-                }
                 kind::COLORS => {
                     self.check_density();
                     self.touch.refresh();
@@ -351,7 +341,7 @@ impl Shell {
         if closing && !cancelled {
             self.quit = true;
         }
-        if self.viewports.finish(ViewportId::ROOT, out).close_root || self.quit_asked.get() {
+        if self.viewports.finish(ViewportId::ROOT, out).close_root {
             self.quit = true;
         }
         if self.gpu_health.as_ref().is_some_and(|h| h.fault().is_some()) {

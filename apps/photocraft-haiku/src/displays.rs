@@ -161,13 +161,13 @@ pub fn profile_at(text: &str, dir: Option<&Path>, x: f64, y: f64) -> Option<Vec<
 pub fn to_srgb(rgb: [u8; 3], profile: Option<&[u8]>) -> Result<[f32; 3], String> {
     let mut v = rgb.map(|c| f32::from(c) / 255.0);
     if let Some(bytes) = profile {
-        let source = photocraft_cms::Profile::parse(bytes).map_err(|e| e.to_string())?;
-        if source.color_space != photocraft_cms::ColorSpace::Rgb {
+        let source = craft_cms::Profile::parse(bytes).map_err(|e| e.to_string())?;
+        if source.color_space != craft_cms::ColorSpace::Rgb {
             return Err("Screen profile must describe RGB pixels".into());
         }
-        let t = photocraft_cms::Transform::new(&source, photocraft_cms::Builtin::Srgb.profile(), photocraft_cms::Intent::RelativeColorimetric, true)
-            .map_err(|e| e.to_string())?;
-        t.apply(&mut v, 3);
+        let t =
+            craft_cms::Transform::new(&source, craft_cms::Builtin::Srgb.profile(), craft_cms::Intent::RelativeColorimetric, true).map_err(|e| e.to_string())?;
+        t.apply(&mut v, 3).map_err(|e| e.to_string())?;
     }
     Ok(v.map(|c| c.clamp(0.0, 1.0)))
 }
@@ -199,7 +199,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         for f in files {
-            std::fs::write(d.join(f), photocraft_cms::Builtin::DisplayP3.profile().to_bytes().as_slice()).unwrap();
+            std::fs::write(d.join(f), craft_cms::Builtin::DisplayP3.profile().to_bytes().as_slice()).unwrap();
         }
         Dir(d)
     }
@@ -261,7 +261,7 @@ mod tests {
         // Display P3's green is outside sRGB: clipped, with red at its floor.
         let g = to_srgb([0, 255, 0], Some(&p3)).unwrap();
         assert!(g[1] > 0.99 && g[0] < 0.01, "{g:?}");
-        let lab = photocraft_cms::Builtin::LabD50.profile().to_bytes();
+        let lab = craft_cms::Builtin::LabD50.profile().to_bytes();
         assert!(to_srgb([1, 2, 3], Some(lab.as_slice())).is_err());
     }
 }

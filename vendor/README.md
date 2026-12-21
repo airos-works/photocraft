@@ -27,3 +27,5 @@ cargo test --manifest-path vendor/cap-primitives/Cargo.toml \
 
 Run the resulting `cap_primitives-*` executable on Haiku; all 16 tests passed on
 both validation machines.
+
+`rfd` 0.17.2 from crates.io (MIT) adds a Haiku backend using the system filepanel and alert programs. It runs asynchronous requests on worker threads. The system panel does not filter extensions.

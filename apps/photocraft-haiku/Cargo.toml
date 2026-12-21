@@ -16,6 +16,8 @@ name = "PhotoCraft"
 path = "src/main.rs"
 
 [dependencies]
+craft-xml.workspace = true
+craft = { workspace = true, features = ["dialogs", "window", "ui", "menu", "automation-agents", "control-agents"] }
 photocraft-engine.workspace = true
 photocraft-ui-egui.workspace = true
 photocraft-io.workspace = true
@@ -23,7 +25,7 @@ photocraft-format.workspace = true
 photocraft-doc.workspace = true
 photocraft-raster.workspace = true
 photocraft-codecs.workspace = true
-photocraft-cms.workspace = true
+craft-cms.workspace = true
 photocraft-text.workspace = true
 photocraft-automation.workspace = true
 egui.workspace = true
@@ -46,12 +48,12 @@ ash = "0.38"
 pollster = "1"
 # Edit Contents of an SVG/AI/PDF/EPS Smart Object in another application (the desktop app's
 # external_svg.rs, shared by path): its working copy lives in a temporary folder.
-tempfile = "=3.27.0"
+tempfile = "3.27.0"
 # The same versions as the desktop app's (external_svg.rs and vector_conversion.rs need them).
 blake3 = { version = "1.8", default-features = false, features = ["pure"] }
 roxmltree = "0.21"
-rustix = { version = "=1.1.5", features = ["fs"] }
-plist = { version = "=1.10.3", features = ["enable_unstable_features_that_may_break_with_minor_version_bumps"] }
+rustix = { version = "1.1.6", features = ["fs"] }
+plist = { version = "1.10.3", features = ["enable_unstable_features_that_may_break_with_minor_version_bumps"] }
 
 [build-dependencies]
 cc = "1"

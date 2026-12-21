@@ -65,7 +65,7 @@ pub fn update(raw: Raw) -> Update {
                 let unit = |v: f32| if raw.subtype == TABLET { (v - 0.5) * 2.0 } else { v };
                 (unit(x) * TILT_DEGREES, unit(y) * TILT_DEGREES)
             });
-            Update::Pen(PenSample { pressure: raw.pressure, tilt_x, tilt_y, rotation: 0.0, eraser: raw.eraser }.sanitized())
+            Update::Pen(PenSample { pressure: raw.pressure, tilt_x, tilt_y, rotation: 0.0, rotation_available: Some(false), eraser: raw.eraser }.sanitized())
         }
         2 => Update::Keep,
         _ => Update::Mouse,
