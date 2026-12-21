@@ -296,7 +296,7 @@ mod tests {
     fn item(id: &str, label: &str, shortcut: Option<&str>, role: Option<ItemRole>) -> Node {
         let mut it = Item::new(id, label);
         it.role = role;
-        it.shortcut = shortcut.and_then(craft::keymap::Chord::parse);
+        it.shortcut = shortcut.map(|keys| craft::keymap::Chord::parse(keys).expect("valid menu shortcut"));
         Node::Item(it)
     }
 
@@ -315,7 +315,7 @@ mod tests {
                     Node::standard(Standard::Services, "Services"),
                     Node::Separator,
                     item("craft-menu.hide", "Hide PhotoCraft", Some("Cmd+H"), Some(ItemRole::Hide)),
-                    Node::standard(Standard::HideOthers, "HideOthers"),
+                    item("craft-menu.hide-others", "Hide Others", Some("Cmd+Alt+H"), None),
                     Node::standard(Standard::ShowAll, "ShowAll"),
                     Node::Separator,
                     item("file.exit", "Quit PhotoCraft", Some("Cmd+Q"), Some(ItemRole::Quit)),

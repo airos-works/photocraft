@@ -19,6 +19,12 @@ mod gpu;
 #[cfg(target_os = "haiku")]
 mod host;
 mod keys;
+// Serialize the shared logging tests while they check ownership of file locks.
+#[cfg(all(test, target_os = "haiku"))]
+fn no_child_spawns() -> std::sync::RwLockWriteGuard<'static, ()> {
+    static CHILD_SPAWNS: std::sync::RwLock<()> = std::sync::RwLock::new(());
+    CHILD_SPAWNS.write().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 #[cfg(target_os = "haiku")]
 #[path = "../../photocraft/src/logging.rs"]
 mod logging;

@@ -7212,6 +7212,7 @@ name = "photocraft-haiku"
 version = "0.24.6"
 dependencies = [
  "ash",
+ "base64 0.22.1",
  "blake3",
  "cc",
  "chrono",
@@ -7229,6 +7230,7 @@ dependencies = [
  "photocraft-doc",
  "photocraft-engine",
  "photocraft-format",
+ "photocraft-geom",
  "photocraft-io",
  "photocraft-raster",
  "photocraft-text",

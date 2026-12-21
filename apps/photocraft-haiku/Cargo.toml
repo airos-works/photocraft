@@ -57,3 +57,8 @@ plist = { version = "1.10.3", features = ["enable_unstable_features_that_may_bre
 
 [build-dependencies]
 cc = "1"
+
+# Tests in the shared Smart Object and vector conversion modules.
+[target.'cfg(target_os = "haiku")'.dev-dependencies]
+base64 = "=0.22.1"
+photocraft-geom.workspace = true

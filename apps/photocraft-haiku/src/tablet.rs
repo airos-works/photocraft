@@ -98,7 +98,7 @@ mod tests {
     #[test]
     fn hovering_pen_is_pressure_zero_without_tilt() {
         let raw = Raw { tablet: 1, pressure: 0.0, tilt: None, eraser: false, subtype: TABLET };
-        assert_eq!(update(raw), Update::Pen(PenSample { pressure: 0.0, ..Default::default() }));
+        assert_eq!(update(raw), Update::Pen(PenSample { pressure: 0.0, rotation_available: Some(false), ..Default::default() }));
     }
 
     #[test]
